@@ -1,4 +1,4 @@
-From 497a606e83bda486b07e0e7874872c41c4efc571 Mon Sep 17 00:00:00 2001
+From 0149049dcc1135f08d6b3813de390006c8c7a599 Mon Sep 17 00:00:00 2001
 From: Prism <prism@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 23:01:17 +0100
 Subject: [PATCH] [Win] Video frames straight to the GPU process's compositor
@@ -20,7 +20,7 @@ WCLayerUpdateInfo carries the video layer's identifier.
 Pages rendered offscreen fall back to painting (their scenes only reach the
 screen with an update), and WEBKIT_WC_VIDEO_LAYER=0 turns it off.
 ---
- .../gstreamer/MediaPlayerPrivateGStreamer.cpp |  43 +++++
+ .../gstreamer/MediaPlayerPrivateGStreamer.cpp |  43 ++++
  .../gstreamer/MediaPlayerPrivateGStreamer.h   |  15 ++
  .../platform/graphics/wc/WCPlatformLayer.h    |  30 ++-
  .../GPUProcess/GPUConnectionToWebProcess.cpp  |  18 ++
@@ -28,7 +28,7 @@ screen with an update), and WEBKIT_WC_VIDEO_LAYER=0 turns it off.
  .../GPUConnectionToWebProcess.messages.in     |   2 +
  .../WebKit/GPUProcess/graphics/wc/WCScene.cpp |  55 +++++-
  .../WebKit/GPUProcess/graphics/wc/WCScene.h   |  10 +
- .../graphics/wc/WCVideoLayerManager.cpp       | 182 ++++++++++++++++++
+ .../graphics/wc/WCVideoLayerManager.cpp       | 183 ++++++++++++++++++
  .../graphics/wc/WCVideoLayerManager.h         |  85 ++++++++
  Source/WebKit/Platform/WC.cmake               |   1 +
  .../webkit/opaque_ipc_types.tracking.in       |   1 +
@@ -38,7 +38,7 @@ screen with an update), and WEBKIT_WC_VIDEO_LAYER=0 turns it off.
  .../WebProcess/WebPage/wc/GraphicsLayerWC.cpp |  11 +-
  .../WebProcess/WebPage/wc/WCUpdateInfo.h      |   2 +
  .../WebPage/wc/WCUpdateInfo.serialization.in  |   1 +
- 18 files changed, 557 insertions(+), 4 deletions(-)
+ 18 files changed, 558 insertions(+), 4 deletions(-)
  create mode 100644 Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.cpp
  create mode 100644 Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.h
 
@@ -428,10 +428,10 @@ index a54c0da62..46f47c7ac 100644
  } // namespace WebKit
 diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.cpp
 new file mode 100644
-index 000000000..16ee72e6f
+index 000000000..6964cf218
 --- /dev/null
 +++ b/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.cpp
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,183 @@
 +/*
 + * Copyright (C) 2026 The Prism authors
 + *
@@ -463,6 +463,7 @@ index 000000000..16ee72e6f
 +#if USE(GRAPHICS_LAYER_WC)
 +
 +#include "RemoteWCLayerTreeHost.h"
++#include "StreamConnectionWorkQueue.h"
 +#include "WCScene.h"
 +#include <WebCore/BitmapTexture.h>
 +#include <WebCore/TextureMapper.h>
