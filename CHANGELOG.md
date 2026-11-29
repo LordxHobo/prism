@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.42
+
+- **Tab reports** (`src/TabReport.cpp`, tab menu › Save a report about this tab): the call stack of every thread of the tab's page process and of WebKit's GPU process (`WKPageGetProcessIdentifier`, `WKPageGetGPUProcessIdentifier`, both optional), read with dbghelp's `StackWalk64` while each thread is suspended, plus thread names, module + offset per frame, function and line when symbols are there, and the media environment variables. Written to `<data>\reports\tab-report-*.txt` with a small dump of the page process (`page-*.dmp`); Explorer opens on it.
+- **WebKit symbols**: the WebKit workflow now also publishes `webkit-win64-symbols.zip` (the runtime modules' `.pdb` files) with each release, and `prism-webkit.json` names the release (`tag`, `repo`). A tab report offers to download and unpack them once per WebKit build into `<data>\symbols\<tag>`.
+
 ## 0.9.41
 
 - **WebKit patch 0006, video straight to the compositor.** On the WC compositor, `MediaPlayerPrivateGStreamer` gets a `WebCore::WCVideoFrameSink` (`WCPlatformLayer.h`; WebKit's implementation is in `RemoteWCLayerTreeHostProxy.cpp`, registered by `DrawingAreaWC`): `supportsAcceleratedRendering()` is true, the video's GraphicsLayer gets the sink's `WCPlatformLayer` (`videoLayerIdentifier()`, sent in `WCLayerUpdateInfo::PlatformLayerChanges::videoLayer`), and `triggerRepaint()` hands each new frame from the streaming thread to `pushFrameToWCCompositor()` instead of the main thread. The frame is copied once into shared memory and sent as `GPUConnectionToWebProcess::PushWCVideoFrame`; in the GPU process `WCVideoLayerManager` keeps the newest frame per video (older ones not yet shown are dropped), uploads it as a `BitmapTexture` when painted, and calls `WCScene::recomposite()` for the scenes showing it, which paints and presents the last layer tree without a page update. Offscreen rendering (Compatible page drawing) keeps the old path. Off switch: Settings › General › **Smooth video** (`VideoCompositor`), which sets `WEBKIT_WC_VIDEO_LAYER=0`.

@@ -4,6 +4,7 @@
 
 #include "BrowserWindow.h"
 #include "Aci.h"
+#include "TabReport.h"
 #include "Translate.h"
 
 #include "Dialogs.h"
@@ -3947,7 +3948,7 @@ void BrowserWindow::showTabMenu(int tabId, POINT screen)
     if (!tab)
         return;
     enum { NewTabRight = 1, Reload, Duplicate, NewGroup, RemoveFromGroup, Close, CloseOthers, CloseRight,
-        SplitNew, RemoveSplit, CloseSplit, FirstGroup = 100, FirstSplit = 300 };
+        SplitNew, RemoveSplit, CloseSplit, Report, FirstGroup = 100, FirstSplit = 300 };
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, NewTabRight, L"New tab to the right");
     AppendMenuW(menu, MF_STRING, Reload, L"Reload");
@@ -3999,6 +4000,8 @@ void BrowserWindow::showTabMenu(int tabId, POINT screen)
     AppendMenuW(menu, MF_STRING, Close, L"Close tab\tCtrl+W");
     AppendMenuW(menu, MF_STRING | (m_tabs.size() > 1 ? 0 : MF_GRAYED), CloseOthers, L"Close other tabs");
     AppendMenuW(menu, MF_STRING | (indexOf(tab) + 1 < static_cast<int>(m_tabs.size()) ? 0 : MF_GRAYED), CloseRight, L"Close tabs to the right");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (WKPageGetProcessIdentifier ? 0 : MF_GRAYED), Report, L"Save a report about this tab");
     int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, screen.x, screen.y, 0, m_hwnd, nullptr);
     DestroyMenu(menu);
     tab = findTab(tabId);
@@ -4030,6 +4033,7 @@ void BrowserWindow::showTabMenu(int tabId, POINT screen)
     case SplitNew: splitWith(tab, nullptr); break;
     case RemoveSplit: removeFromSplit(tab->id); break;
     case CloseSplit: closeSplit(); break;
+    case Report: tabreport::save(tab->page, tab->title, tab->url, m_hwnd); break;
     case Close: closeTab(tabId); break;
     case CloseOthers: {
         std::vector<int> ids;

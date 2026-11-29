@@ -22,12 +22,20 @@
     <img class="logo" src="prism.svg" alt="">
     <div>
       <h1>What's new in Prism</h1>
-      <span class="version">Version 0.9.41</span>
+      <span class="version">Version 0.9.42</span>
     </div>
   </header>
 
   <div class="card">
-    <h2 style="margin-top:0">Smooth video</h2>
+    <h2 style="margin-top:0">Reports for freezes</h2>
+    <ul class="notes">
+      <li>Right-click a tab and choose <strong>Save a report about this tab</strong> while it's frozen or stuttering. Prism writes down what every part of the tab is doing at that moment, saves it in a file, and opens the folder so you can send it along.</li>
+      <li>For new WebKit builds, Prism can download WebKit's debugging symbols once, so the report names the functions involved. It asks first.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Smooth video</h2>
     <ul class="notes">
       <li>Video frames now go straight to the graphics card's drawing, the way other browsers do it. They no longer wait for the page, so YouTube keeps playing smoothly while the page is busy, and scrolling is lighter while a video plays. (This needs the new WebKit build.)</li>
       <li>If videos stay black or flicker, turn off <strong>Smooth video</strong> in Settings › General and restart Prism.</li>

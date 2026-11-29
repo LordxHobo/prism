@@ -25,6 +25,7 @@ extern "C" {
 
 // ---- Opaque reference types (WKBase.h / WKBaseWin.h) ----------------------
 typedef uint32_t WKTypeID;
+typedef int WKProcessID;
 typedef const void* WKTypeRef;
 typedef const struct OpaqueWKString* WKStringRef;
 typedef const struct OpaqueWKURL* WKURLRef;
@@ -565,6 +566,9 @@ typedef struct WKPageContextMenuClientV4 {
     X(WKCompletionListenerComplete, void, (WKCompletionListenerRef, WKTypeRef))
 
 #define PRISM_WK_OPTIONAL(X) \
+    /* The processes showing a page (tab reports). */ \
+    X(WKPageGetProcessIdentifier, WKProcessID, (WKPageRef)) \
+    X(WKPageGetGPUProcessIdentifier, WKProcessID, (WKPageRef)) \
     /* Full screen: Prism WebKit with patches/0003 and later. */ \
     X(WKViewSetFullScreenClient, void, (WKViewRef, WKViewFullScreenCallback, const void*)) \
     X(WKViewExitFullScreen, void, (WKViewRef)) \

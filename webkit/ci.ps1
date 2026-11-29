@@ -783,6 +783,8 @@ switch ($Step) {
     $tag = "webkit-$short-r$($env:GITHUB_RUN_NUMBER)"
     [ordered]@{
         webkit = $Base
+        tag = $tag
+        repo = $Repo
         gstreamer = $GstVersion
         patches = @(Get-ChildItem (Join-Path $PSScriptRoot 'patches') -Filter '*.patch' | Sort-Object Name | ForEach-Object { $_.Name })
         run = "$env:GITHUB_SERVER_URL/$Repo/actions/runs/$env:GITHUB_RUN_ID"
@@ -793,14 +795,42 @@ switch ($Step) {
     Invoke-Checked 7z @('a', '-tzip', '-mx=7', '-mmt=on', '-bso0', '-bsp0', $zip, "$out\bin")
     $size = (Get-Item $zip).Length / 1MB
 
+    # Debugging symbols for the runtime's own modules, as a second asset:
+    # Prism's tab reports download them to name functions in call stacks.
+    # Not needed to run Prism, and nothing fails without them.
+    $assets = @($zip)
+    try {
+        $symbols = "$env:RUNNER_TEMP\symbols"
+        New-Item -ItemType Directory -Force -Path $symbols | Out-Null
+        Get-ChildItem $runtime -File | Where-Object { $_.Extension -in '.dll', '.exe' } | ForEach-Object {
+            $pdb = Join-Path $bin ($_.BaseName + '.pdb')
+            if (Test-Path $pdb) { Copy-Item $pdb $symbols }
+        }
+        if (@(Get-ChildItem $symbols -Filter '*.pdb').Count) {
+            $symbolsZip = "$env:RUNNER_TEMP\webkit-win64-symbols.zip"
+            Invoke-Checked 7z @('a', '-tzip', '-mx=7', '-mmt=on', '-bso0', '-bsp0', $symbolsZip, "$symbols\*.pdb")
+            $symbolsSize = (Get-Item $symbolsZip).Length / 1MB
+            if ($symbolsSize -lt 1900) {
+                $assets += $symbolsZip
+                Write-Host "    Symbols: $([int]$symbolsSize) MB"
+            } else {
+                Write-Warning "Symbols are too big for a release asset ($([int]$symbolsSize) MB)"
+            }
+        } else {
+            Write-Warning 'No .pdb files next to the runtime'
+        }
+    } catch {
+        Write-Warning "Symbols skipped: $_"
+    }
+
     Write-Step "Publishing Release $tag ($([int]$size) MB)"
     $notes = @"
 Prism's own WebKit build for Windows: WebKit $Base with Prism's patches (webkit/patches), media through GStreamer $GstVersion.
 
 Install it with ``scripts\fetch-webkit.ps1 -Prism`` (then commit webkit.lock).
 "@
-    Invoke-Checked gh @('release', 'create', $tag, $zip, '--repo', $Repo, '--title', "Prism WebKit $short (run $env:GITHUB_RUN_NUMBER)",
-        '--notes', $notes, '--latest=false', '--target', $env:GITHUB_SHA)
+    Invoke-Checked gh (@('release', 'create', $tag) + $assets + @('--repo', $Repo, '--title', "Prism WebKit $short (run $env:GITHUB_RUN_NUMBER)",
+        '--notes', $notes, '--latest=false', '--target', $env:GITHUB_SHA))
     Add-Summary "### Published Release ``$tag`` ($([int]$size) MB)"
 }
 
