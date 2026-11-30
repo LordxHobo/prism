@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <thread>
@@ -47,6 +48,7 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <windowsx.h>
+#include <commdlg.h>
 
 using namespace wk;
 
@@ -101,13 +103,33 @@ struct PendingMenu {
     Ref<WKContextMenuListenerRef> listener;
     Ref<WKArrayRef> proposed;
     extensions::MenuContext context;
+    WKPageRef page { };
     int tabId { -1 };
     bool extensionItems { false };
     bool assistantItem { false };
+    bool webPage { false };      // not one of Prism's own pages
+    std::wstring translateItem;  // "Translate to ...", "Show original" or ""
 };
 
-// Prism's own item: "Summarize page" (or the selection), for the assistant.
+// WebKit's own actions (WKContextMenuItemTypes.h), used for Prism's items
+// so WebKit does them.
+constexpr WKContextMenuItemTag kWKTagOpenLinkInNewWindow = 1;
+constexpr WKContextMenuItemTag kWKTagGoBack = 9;
+constexpr WKContextMenuItemTag kWKTagGoForward = 10;
+constexpr WKContextMenuItemTag kWKTagStop = 11;
+constexpr WKContextMenuItemTag kWKTagReload = 12;
+constexpr WKContextMenuItemTag kWKTagOpenLink = 33;
+constexpr WKContextMenuItemTag kWKTagInspectElement = 57;
+
+// Prism's own items.
 constexpr WKContextMenuItemTag kSummarizeTag = kWKContextMenuItemBaseApplicationTag + 50000;
+constexpr WKContextMenuItemTag kTranslateTag = kWKContextMenuItemBaseApplicationTag + 50001;
+constexpr WKContextMenuItemTag kSavePageTag = kWKContextMenuItemBaseApplicationTag + 50002;
+constexpr WKContextMenuItemTag kViewSourceTag = kWKContextMenuItemBaseApplicationTag + 50003;
+constexpr WKContextMenuItemTag kLinkNewTabTag = kWKContextMenuItemBaseApplicationTag + 50004;
+constexpr WKContextMenuItemTag kLinkNewWindowTag = kWKContextMenuItemBaseApplicationTag + 50005;
+constexpr WKContextMenuItemTag kLinkPrivateTag = kWKContextMenuItemBaseApplicationTag + 50006;
+constexpr WKContextMenuItemTag kInspectTag = kWKContextMenuItemBaseApplicationTag + 50007;
 std::string g_menuSelection;
 
 struct MenuTag {
@@ -154,36 +176,105 @@ void appendMenuNodes(WKMutableArrayRef array, const std::vector<extensions::Menu
     }
 }
 
+void appendAction(WKMutableArrayRef items, WKContextMenuItemTag tag, const std::wstring& title, bool enabled = true)
+{
+    WKContextMenuItemRef item = WKContextMenuItemCreateAsAction(tag, stringUTF8(util::toUTF8(title)).get(), enabled);
+    WKArrayAppendItem(items, item);
+    WKRelease(item);
+}
+
 void finishMenu(PendingMenu& pending)
 {
     WKMutableArrayRef items = WKMutableArrayCreate();
-    size_t count = WKArrayGetSize(pending.proposed.get());
-    for (size_t i = 0; i < count; ++i)
-        WKArrayAppendItem(items, WKArrayGetItemAtIndex(pending.proposed.get(), i));
-    std::vector<extensions::MenuNode> nodes;
-    if (pending.extensionItems)
-        nodes = extensions::pageMenu(pending.context);
-    g_menuTags.clear();
     auto separate = [&] {
-        if (!WKArrayGetSize(items))
+        size_t size = WKArrayGetSize(items);
+        if (!size)
+            return;
+        auto last = static_cast<WKContextMenuItemRef>(WKArrayGetItemAtIndex(items, size - 1));
+        if (WKContextMenuItemGetType(last) == kWKContextMenuItemTypeSeparator)
             return;
         WKContextMenuItemRef separator = WKContextMenuItemSeparatorItem();
         WKArrayAppendItem(items, separator);
         WKRelease(separator);
     };
-    if (pending.assistantItem) {
-        separate();
-        bool selection = !pending.context.selectionText.empty() && !pending.context.editable;
-        auto title = stringUTF8(selection ? "Summarize selection" : "Summarize page");
-        WKContextMenuItemRef item = WKContextMenuItemCreateAsAction(kSummarizeTag, title.get(), true);
-        WKArrayAppendItem(items, item);
-        WKRelease(item);
-        g_menuSelection = selection ? pending.context.selectionText : std::string();
+    const extensions::MenuContext& context = pending.context;
+    bool selection = !context.selectionText.empty() && !context.editable;
+    bool onPage = context.linkURL.empty() && context.srcURL.empty() && !selection && !context.editable;
+    bool inspectProposed = false;
+    size_t count = WKArrayGetSize(pending.proposed.get());
+    for (size_t i = 0; i < count; ++i) {
+        auto item = static_cast<WKContextMenuItemRef>(WKArrayGetItemAtIndex(pending.proposed.get(), i));
+        if (WKContextMenuItemGetTag(item) == kWKTagInspectElement)
+            inspectProposed = true;
     }
-    if (!nodes.empty()) {
+
+    if (onPage && pending.webPage) {
+        // The page itself, like other browsers: Back, Forward, Reload;
+        // Save as; Translate, Summarize; extensions; View source, Inspect.
+        appendAction(items, kWKTagGoBack, L"Back\tAlt+Left Arrow", WKPageCanGoBack(pending.page));
+        appendAction(items, kWKTagGoForward, L"Forward\tAlt+Right Arrow", WKPageCanGoForward(pending.page));
+        appendAction(items, kWKTagReload, L"Reload\tCtrl+R");
         separate();
-        appendMenuNodes(items, nodes);
+        appendAction(items, kSavePageTag, L"Save page as…", WKPageGetSourceForFrame != nullptr);
+        separate();
+        if (!pending.translateItem.empty())
+            appendAction(items, kTranslateTag, pending.translateItem);
+        if (pending.assistantItem)
+            appendAction(items, kSummarizeTag, L"Summarize page");
+        g_menuSelection.clear();
+    } else {
+        // A link, image, video, selected text or a text field: WebKit's items
+        // (Copy, Copy link, Save image, Paste, ...), with links opening in a
+        // tab, a window or a private window as other browsers have them.
+        if (!context.linkURL.empty() && pending.webPage) {
+            appendAction(items, kLinkNewTabTag, L"Open link in new tab");
+            appendAction(items, kLinkNewWindowTag, L"Open link in new window");
+            appendAction(items, kLinkPrivateTag, L"Open link in private window");
+            separate();
+        }
+        for (size_t i = 0; i < count; ++i) {
+            auto item = static_cast<WKContextMenuItemRef>(WKArrayGetItemAtIndex(pending.proposed.get(), i));
+            WKContextMenuItemTag tag = WKContextMenuItemGetTag(item);
+            if (tag == kWKTagInspectElement)
+                continue; // last, below
+            if (pending.webPage && !context.linkURL.empty() && (tag == kWKTagOpenLinkInNewWindow || tag == kWKTagOpenLink))
+                continue; // Prism's own above
+            if (tag == kWKTagGoBack || tag == kWKTagGoForward || tag == kWKTagStop || tag == kWKTagReload)
+                continue; // the page menu has these
+            if (WKContextMenuItemGetType(item) == kWKContextMenuItemTypeSeparator)
+                separate();
+            else
+                WKArrayAppendItem(items, item);
+        }
+        if (pending.assistantItem) {
+            separate();
+            appendAction(items, kSummarizeTag, selection ? L"Summarize selection" : L"Summarize page");
+        }
+        g_menuSelection = selection && pending.assistantItem ? context.selectionText : std::string();
     }
+
+    g_menuTags.clear();
+    if (pending.extensionItems) {
+        std::vector<extensions::MenuNode> nodes = extensions::pageMenu(context);
+        if (!nodes.empty()) {
+            separate();
+            appendMenuNodes(items, nodes);
+        }
+    }
+    if (pending.webPage) {
+        separate();
+        if (onPage)
+            appendAction(items, kViewSourceTag, L"View page source\tCtrl+U", WKPageGetSourceForFrame != nullptr);
+        if (inspectProposed)
+            appendAction(items, kWKTagInspectElement, L"Inspect");
+        else if (WKPageGetInspector)
+            appendAction(items, kInspectTag, L"Inspect\tF12");
+    }
+    // No separator at the end.
+    size_t size = WKArrayGetSize(items);
+    if (size && WKContextMenuItemGetType(static_cast<WKContextMenuItemRef>(WKArrayGetItemAtIndex(items, size - 1))) == kWKContextMenuItemTypeSeparator)
+        WKArrayRemoveItemAtIndex(items, size - 1);
+
     g_menuContext = pending.context;
     g_menuTabId = pending.tabId;
     WKContextMenuListenerUseContextMenuItems(pending.listener.get(), items);
@@ -217,15 +308,20 @@ bool isAudioAddress(const std::string& url)
 void getContextMenuAsync(WKPageRef page, WKArrayRef proposed, WKContextMenuListenerRef listener, WKHitTestResultRef hit, WKTypeRef, const void* clientInfo)
 {
     Tab* tab = tabFromClientInfo(clientInfo);
+    bool webPage = tab && !tab->extensionPages && !engine::isInternalURL(tab->url);
     bool extensionItems = tab && !tab->extensionPages && tab->window->extensionsHere() && extensions::hasMenuItems();
-    bool assistantItem = tab && !tab->extensionPages && assistant::enabled() && !engine::isInternalURL(tab->url);
-    if (!extensionItems && !assistantItem) {
+    bool assistantItem = webPage && assistant::enabled();
+    if (!webPage && !extensionItems) {
         WKContextMenuListenerUseContextMenuItems(listener, proposed);
         return;
     }
     auto pending = std::make_unique<PendingMenu>();
+    pending->page = page;
+    pending->webPage = webPage;
     pending->extensionItems = extensionItems;
     pending->assistantItem = assistantItem;
+    if (webPage)
+        pending->translateItem = translate::menuItem(page);
     pending->listener = Ref<WKContextMenuListenerRef>::retain(listener);
     pending->proposed = Ref<WKArrayRef>::retain(proposed);
     pending->tabId = tab->id;
@@ -260,6 +356,11 @@ void contextMenuItemSelected(WKPageRef, WKContextMenuItemRef item, const void* c
     if (tag == kSummarizeTag) {
         if (Tab* tab = tabFromClientInfo(clientInfo))
             tab->window->summarizePage(tab, g_menuSelection);
+        return;
+    }
+    if (tag >= kTranslateTag && tag <= kInspectTag) {
+        if (Tab* tab = tabFromClientInfo(clientInfo))
+            BrowserWindow::pageMenuCommand(tab, static_cast<int>(tag - kTranslateTag), util::fromUTF8(g_menuContext.linkURL));
         return;
     }
     if (tag < kWKContextMenuItemBaseApplicationTag)
@@ -2755,6 +2856,11 @@ void BrowserWindow::runJavaScriptPrompt(WKPageRef, WKStringRef text, WKStringRef
             WKPageRunJavaScriptPromptResultListenerCall(listener, stringUTF8(answer).get());
             return;
         }
+        // prism://source shows a page's HTML that Prism kept for it.
+        if (engine::isInternalPage(frameURL, L"source") && message.rfind(L"prism:source\n", 0) == 0) {
+            WKPageRunJavaScriptPromptResultListenerCall(listener, stringUTF8(pageSourceJSON(_wtoi(message.substr(13).c_str()))).get());
+            return;
+        }
         // The "blocked" page can allow the site it's showing, and nothing else.
         if (engine::isInternalPage(frameURL, L"error") && message.rfind(L"prism:allowHttp\n", 0) == 0) {
             std::wstring site = message.substr(16);
@@ -3181,6 +3287,136 @@ void BrowserWindow::showMenu(int x, int y)
     }
 }
 
+// ---------------------------------------------------------------------------
+// The page's right-click menu: Prism's own items (see finishMenu).
+
+namespace {
+
+struct PageSource {
+    std::wstring url;
+    std::wstring title;
+    std::string text;
+};
+std::map<int, PageSource> g_sources; // prism://source?id=N
+int g_nextSource = 1;
+
+struct SourceRequest {
+    HWND window;
+    int tabId;
+    bool save;
+    std::wstring url;
+    std::wstring title;
+};
+
+std::wstring safeFileName(std::wstring name)
+{
+    for (auto& c : name) {
+        if (c < 32 || wcschr(L"<>:\"/\\|?*", c))
+            c = L' ';
+    }
+    while (!name.empty() && (name.back() == L' ' || name.back() == L'.'))
+        name.pop_back();
+    if (name.size() > 120)
+        name.resize(120);
+    return name.empty() ? L"page" : name;
+}
+
+} // namespace
+
+void BrowserWindow::pageMenuCommand(Tab* tab, int which, const std::wstring& linkURL)
+{
+    BrowserWindow* window = tab->window;
+    switch (which) {
+    case 0: // Translate to ... / Show original
+        translate::menuAction(tab->page);
+        window->pushState();
+        return;
+    case 1: // Save page as
+    case 2: { // View page source
+        if (!WKPageGetSourceForFrame || !WKPageGetMainFrame)
+            return;
+        WKFrameRef frame = WKPageGetMainFrame(tab->page);
+        if (!frame)
+            return;
+        auto* request = new SourceRequest { window->m_hwnd, tab->id, which == 1, tab->url, tab->title };
+        WKPageGetSourceForFrame(tab->page, frame, request, [](WKStringRef source, WKErrorRef, void* context) {
+            std::unique_ptr<SourceRequest> request(static_cast<SourceRequest*>(context));
+            BrowserWindow* window = IsWindow(request->window) ? BrowserWindow::fromHWND(request->window) : nullptr;
+            if (!window)
+                return;
+            std::string text = source ? util::toUTF8(toWide(source)) : std::string();
+            if (request->save) {
+                wchar_t path[MAX_PATH] = { };
+                wcsncpy_s(path, (safeFileName(request->title) + L".html").c_str(), _TRUNCATE);
+                OPENFILENAMEW dialog = { sizeof(dialog) };
+                dialog.hwndOwner = window->m_hwnd;
+                dialog.lpstrFilter = L"Web page, HTML only (*.html)\0*.html;*.htm\0All files\0*.*\0";
+                dialog.lpstrFile = path;
+                dialog.nMaxFile = MAX_PATH;
+                dialog.lpstrDefExt = L"html";
+                std::wstring folder = settings::downloadDirectory();
+                dialog.lpstrInitialDir = folder.c_str();
+                dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+                if (!GetSaveFileNameW(&dialog))
+                    return;
+                if (util::writeFileAtomically(path, text))
+                    window->showToast(L"Saved the page's HTML (not its pictures or styles)");
+                else
+                    window->showToast(L"Couldn't save the page there");
+                return;
+            }
+            while (g_sources.size() >= 10)
+                g_sources.erase(g_sources.begin());
+            int id = g_nextSource++;
+            g_sources[id] = { request->url, request->title, std::move(text) };
+            Tab* opener = nullptr;
+            for (auto& tab : window->m_tabs) {
+                if (tab->id == request->tabId)
+                    opener = tab.get();
+            }
+            std::wstring query = L"id=" + std::to_wstring(id);
+            Tab* fresh = window->newTab(L"", true);
+            if (!fresh)
+                return;
+            fresh->url = engine::internalPageURL(L"source", query);
+            engine::loadInternalPage(fresh->page, L"source", query);
+            if (opener)
+                window->moveTab(fresh->id, window->indexOf(opener) + 1);
+        });
+        return;
+    }
+    case 3: // Open link in new tab
+    case 4: // ... in new window
+    case 5: { // ... in private window
+        std::wstring scheme = schemeOf(linkURL);
+        if (scheme != L"http" && scheme != L"https")
+            return;
+        if (which == 3) {
+            Tab* fresh = window->newTab(linkURL, false);
+            if (fresh)
+                window->moveTab(fresh->id, window->indexOf(tab) + 1);
+        } else if (which == 4 && !window->isPrivate()) {
+            BrowserWindow::open({ linkURL });
+        } else {
+            BrowserWindow::openPrivate({ linkURL });
+        }
+        return;
+    }
+    case 6: // Inspect
+        window->selectTab(tab->id);
+        window->showDevTools();
+        return;
+    }
+}
+
+std::string BrowserWindow::pageSourceJSON(int id)
+{
+    auto found = g_sources.find(id);
+    if (found == g_sources.end())
+        return "null";
+    return "{\"url\":" + util::jsonString(found->second.url) + ",\"title\":" + util::jsonString(found->second.title) + ",\"text\":" + json::quote(found->second.text) + "}";
+}
+
 void BrowserWindow::pageMouseMessage(WKPageRef page, const std::string& message)
 {
     json::Value parsed;
@@ -3342,6 +3578,10 @@ bool BrowserWindow::handleBrowserShortcut(const MSG& msg)
         case 'H':
             if (shift) return false;
             openInternalPage(L"history");
+            return true;
+        case 'U':
+            if (shift || !tab || tab->extensionPages || engine::isInternalURL(tab->url)) return false;
+            pageMenuCommand(tab, 2, { });
             return true;
         case 'D':
             if (shift) return false;

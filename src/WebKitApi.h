@@ -445,6 +445,8 @@ typedef const struct OpaqueWKHitTestResult* WKHitTestResultRef;
 typedef struct OpaqueWKArray* WKMutableArrayRef;
 typedef uint32_t WKContextMenuItemTag;
 enum { kWKContextMenuItemBaseApplicationTag = 10000 };
+typedef uint32_t WKContextMenuItemType;
+enum { kWKContextMenuItemTypeAction, kWKContextMenuItemTypeCheckableAction, kWKContextMenuItemTypeSeparator, kWKContextMenuItemTypeSubmenu };
 struct WKPoint {
     double x;
     double y;
@@ -565,7 +567,12 @@ typedef struct WKPageContextMenuClientV4 {
     X(WKScriptMessageGetFrameInfo, WKFrameInfoRef, (WKScriptMessageRef)) \
     X(WKCompletionListenerComplete, void, (WKCompletionListenerRef, WKTypeRef))
 
+typedef void (*WKPageGetSourceForFrameFunction)(WKStringRef, WKErrorRef, void*);
+
 #define PRISM_WK_OPTIONAL(X) \
+    /* The page's HTML (Save page as, View page source). */ \
+    X(WKPageGetMainFrame, WKFrameRef, (WKPageRef)) \
+    X(WKPageGetSourceForFrame, void, (WKPageRef, WKFrameRef, void*, WKPageGetSourceForFrameFunction)) \
     /* The processes showing a page (tab reports). */ \
     X(WKPageGetProcessIdentifier, WKProcessID, (WKPageRef)) \
     X(WKPageGetGPUProcessIdentifier, WKProcessID, (WKPageRef)) \
@@ -645,6 +652,8 @@ typedef struct WKPageContextMenuClientV4 {
     X(WKContextMenuItemCreateAsSubmenu, WKContextMenuItemRef, (WKStringRef, bool, WKArrayRef)) \
     X(WKContextMenuItemSeparatorItem, WKContextMenuItemRef, ()) \
     X(WKContextMenuItemGetTag, WKContextMenuItemTag, (WKContextMenuItemRef)) \
+    X(WKContextMenuItemGetType, WKContextMenuItemType, (WKContextMenuItemRef)) \
+    X(WKArrayRemoveItemAtIndex, void, (WKMutableArrayRef, size_t)) \
     X(WKContextMenuListenerUseContextMenuItems, void, (WKContextMenuListenerRef, WKArrayRef)) \
     X(WKHitTestResultCopyAbsoluteImageURL, WKURLRef, (WKHitTestResultRef)) \
     X(WKHitTestResultCopyAbsoluteLinkURL, WKURLRef, (WKHitTestResultRef)) \

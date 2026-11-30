@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.46
+
+- **Page right-click menu** (`finishMenu` in `BrowserWindow.cpp`), built by Prism for web pages instead of passing WebKit's through:
+  - On the page itself: Back, Forward, Reload (WebKit's own action tags, so WebKit does them), Save page as…, Translate to … / Show original (`translate::menuItem`/`menuAction`, Bergamot), Summarize page, extension items, View page source (Ctrl+U), Inspect.
+  - On links, images, video, selections and text fields, WebKit's items stay (Copy, Copy link, Paste, …) minus its Open Link / Open Link in New Window / navigation items, with Open link in new tab / new window / private window first.
+  - Inspect is WebKit's Inspect Element when it offers one, otherwise the developer tools.
+- **Save page as** and **View page source** use `WKPageGetSourceForFrame` (optional import, with `WKPageGetMainFrame`). Saving writes the main frame's HTML (Save dialog, `comdlg32`). The source opens in `prism://source` (`ui/source.html`, `ui/source.js`): line numbers, light coloring, wrap switch. The last 10 sources are kept in memory and aren't restored with the session.
+
 ## 0.9.45
 
 - **Crash closing the assistant panel**: `closeAssistant()` (and `destroySidebar()`, and the translator's `closeEngine()`) released the `WKViewRef` before destroying its window. The release freed WebKit's `WebView` while its HWND still existed, so the `WM_WINDOWPOSCHANGED` that `DestroyWindow` sends went to a freed view (`WebView::wndProc` → `windowAncestryDidChange` → `WebPageProxy::activityStateDidChange`, null + 0x38; two dumps). The window is destroyed first now (WebKit closes the page on `WM_DESTROY`), then the view released, as for tabs.

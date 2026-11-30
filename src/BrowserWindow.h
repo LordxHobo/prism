@@ -110,6 +110,11 @@ public:
     // Mouse shortcuts from web pages (ui/mouse-page.js): links opened with
     // the middle button, Ctrl or Shift.
     static void pageMouseMessage(WKPageRef, const std::string& message);
+    // Prism's items in a page's right-click menu (0 translate, 1 save page,
+    // 2 view source, 3-5 open link in a tab / window / private window,
+    // 6 inspect), and the source prism://source shows.
+    static void pageMenuCommand(Tab*, int which, const std::wstring& linkURL);
+    static std::string pageSourceJSON(int id);
     static size_t windowCount();
 
     HWND hwnd() const { return m_hwnd; }

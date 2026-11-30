@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Page source</title>
+<script src="pages.js"></script>
+<link rel="stylesheet" href="pages.css">
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex: none; font-size: 13px; }
+  header .url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+  header label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  header input { accent-color: var(--accent); margin: 0; }
+  #source { flex: 1; overflow: auto; margin: 0; padding: 8px 0; font: 12px/1.5 "Cascadia Mono", Consolas, monospace; counter-reset: line; }
+  #source .line { display: block; padding: 0 16px 0 64px; position: relative; white-space: pre; min-height: 1.5em; }
+  #source .line::before { counter-increment: line; content: counter(line); position: absolute; left: 0; width: 48px; text-align: right; color: var(--text-dim); opacity: 0.6; user-select: none; }
+  #source.wrap .line { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tag { color: #7cb7ff; }
+  .attr { color: #c5a5ff; }
+  .value { color: #ffb86b; }
+  .comment { color: var(--text-dim); font-style: italic; }
+  :root[data-theme="light"] .tag { color: #1558b0; }
+  :root[data-theme="light"] .attr { color: #7a3eb8; }
+  :root[data-theme="light"] .value { color: #a35400; }
+  #missing { margin: auto; color: var(--text-dim); text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Source of</strong>
+  <span class="url" id="url"></span>
+  <label><input type="checkbox" id="wrap"> Wrap long lines</label>
+</header>
+<pre id="source" hidden></pre>
+<p id="missing" hidden>This page's source isn't kept anymore. Right-click the page and choose View page source again.</p>
+<script src="source.js"></script>
+</body>
+</html>

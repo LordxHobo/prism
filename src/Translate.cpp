@@ -1393,6 +1393,31 @@ void pageClosed(WKPageRef page)
     g_pages.erase(page);
 }
 
+std::wstring menuItem(WKPageRef page)
+{
+    auto found = g_pages.find(page);
+    if (found == g_pages.end() || found->second.language.empty() || mode() == "off")
+        return { };
+    const PageState& state = found->second;
+    if (state.translating)
+        return L"Show original";
+    std::string to = targetLanguage();
+    if (state.from == to || !canTranslate(state.from, to))
+        return { };
+    return L"Translate to " + languageName(to);
+}
+
+void menuAction(WKPageRef page)
+{
+    auto found = g_pages.find(page);
+    if (found == g_pages.end() || found->second.language.empty())
+        return;
+    if (found->second.translating)
+        reloadPage(page, NextLoad::Original);
+    else
+        startOnPage(page, found->second.from, targetLanguage());
+}
+
 bool showMenu(WKPageRef page, HWND owner, POINT point)
 {
     auto found = g_pages.find(page);

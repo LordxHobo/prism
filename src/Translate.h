@@ -37,6 +37,11 @@ void pageClosed(WKPageRef page);
 // The button's menu at `point` (screen). True if Settings should open.
 bool showMenu(WKPageRef page, HWND owner, POINT point);
 
+// The page's right-click menu: "Translate to <language>" or "Show original",
+// or "" when there's nothing to offer; menuAction() does it.
+std::wstring menuItem(WKPageRef page);
+void menuAction(WKPageRef page);
+
 // prism://settings: translate.<command>.
 std::string handleCommand(const std::wstring& command, const std::wstring& argument);
 
