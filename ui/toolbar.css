@@ -105,6 +105,11 @@ button {
   background: var(--button-active);
 }
 
+.icon.pressed {
+  background: var(--button-active);
+  color: var(--accent);
+}
+
 .icon:disabled {
   opacity: 0.35;
   background: none;

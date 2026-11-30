@@ -1,0 +1,36 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#pragma once
+
+#include <functional>
+#include <string>
+
+// Prism's assistant: summaries of pages and a chat in a panel on the right
+// (ui/assistant.html), answered by a model running on this computer in
+// Ollama (http://127.0.0.1:11434 unless set otherwise). Nothing goes
+// anywhere else.
+namespace assistant {
+
+// Settings (Settings > Assistant).
+bool enabled();     // "Summarize page" in the right-click menu, the panel
+bool chatEnabled(); // the toolbar button and the chat box
+std::string model();
+
+// Answers for prism://settings and the panel: assistant.<command>.
+std::string handleCommand(const std::wstring& command, const std::wstring& argument);
+
+// A streamed answer from the model. `messages` is the JSON array of
+// {role, content}. onText gets each piece of the answer as it comes,
+// onThinking that the model is reasoning first; onDone gets "" or an error.
+// All on the main thread. Returns an id for cancel().
+struct Callbacks {
+    std::function<void(const std::string&)> onText;
+    std::function<void()> onThinking;
+    std::function<void(const std::string& error)> onDone;
+};
+int chat(const std::string& messagesJSON, Callbacks);
+void cancel(int id);
+
+} // namespace assistant

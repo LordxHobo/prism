@@ -6,6 +6,7 @@
 #include "Aci.h"
 #include "TabReport.h"
 #include "Translate.h"
+#include "Assistant.h"
 
 #include "Dialogs.h"
 #include "Blocker.h"
@@ -71,6 +72,8 @@ constexpr int kCompactSubTabsCSSHeight = 28;
 // Vertical tabs: the sidebar's width, open and narrowed to icons.
 constexpr int kSidebarCSSWidth = 240;
 constexpr int kCollapsedSidebarCSSWidth = 48;
+// The assistant panel on the right.
+constexpr int kAssistantCSSWidth = 380;
 // Chrome's tab group colors.
 const wchar_t* const kGroupColors[] = { L"#8ab4f8", L"#f28b82", L"#fdd663", L"#81c995", L"#ff8bcb", L"#c58af9", L"#78d9ec", L"#fcad70", L"#9aa0a6" };
 const wchar_t* const kGroupColorNames[] = { L"Blue", L"Red", L"Yellow", L"Green", L"Pink", L"Purple", L"Cyan", L"Orange", L"Grey" };
@@ -99,7 +102,13 @@ struct PendingMenu {
     Ref<WKArrayRef> proposed;
     extensions::MenuContext context;
     int tabId { -1 };
+    bool extensionItems { false };
+    bool assistantItem { false };
 };
+
+// Prism's own item: "Summarize page" (or the selection), for the assistant.
+constexpr WKContextMenuItemTag kSummarizeTag = kWKContextMenuItemBaseApplicationTag + 50000;
+std::string g_menuSelection;
 
 struct MenuTag {
     std::string extensionId;
@@ -151,14 +160,28 @@ void finishMenu(PendingMenu& pending)
     size_t count = WKArrayGetSize(pending.proposed.get());
     for (size_t i = 0; i < count; ++i)
         WKArrayAppendItem(items, WKArrayGetItemAtIndex(pending.proposed.get(), i));
-    std::vector<extensions::MenuNode> nodes = extensions::pageMenu(pending.context);
+    std::vector<extensions::MenuNode> nodes;
+    if (pending.extensionItems)
+        nodes = extensions::pageMenu(pending.context);
     g_menuTags.clear();
+    auto separate = [&] {
+        if (!WKArrayGetSize(items))
+            return;
+        WKContextMenuItemRef separator = WKContextMenuItemSeparatorItem();
+        WKArrayAppendItem(items, separator);
+        WKRelease(separator);
+    };
+    if (pending.assistantItem) {
+        separate();
+        bool selection = !pending.context.selectionText.empty() && !pending.context.editable;
+        auto title = stringUTF8(selection ? "Summarize selection" : "Summarize page");
+        WKContextMenuItemRef item = WKContextMenuItemCreateAsAction(kSummarizeTag, title.get(), true);
+        WKArrayAppendItem(items, item);
+        WKRelease(item);
+        g_menuSelection = selection ? pending.context.selectionText : std::string();
+    }
     if (!nodes.empty()) {
-        if (count) {
-            WKContextMenuItemRef separator = WKContextMenuItemSeparatorItem();
-            WKArrayAppendItem(items, separator);
-            WKRelease(separator);
-        }
+        separate();
         appendMenuNodes(items, nodes);
     }
     g_menuContext = pending.context;
@@ -194,11 +217,15 @@ bool isAudioAddress(const std::string& url)
 void getContextMenuAsync(WKPageRef page, WKArrayRef proposed, WKContextMenuListenerRef listener, WKHitTestResultRef hit, WKTypeRef, const void* clientInfo)
 {
     Tab* tab = tabFromClientInfo(clientInfo);
-    if (!tab || tab->extensionPages || !tab->window->extensionsHere() || !extensions::hasMenuItems()) {
+    bool extensionItems = tab && !tab->extensionPages && tab->window->extensionsHere() && extensions::hasMenuItems();
+    bool assistantItem = tab && !tab->extensionPages && assistant::enabled() && !engine::isInternalURL(tab->url);
+    if (!extensionItems && !assistantItem) {
         WKContextMenuListenerUseContextMenuItems(listener, proposed);
         return;
     }
     auto pending = std::make_unique<PendingMenu>();
+    pending->extensionItems = extensionItems;
+    pending->assistantItem = assistantItem;
     pending->listener = Ref<WKContextMenuListenerRef>::retain(listener);
     pending->proposed = Ref<WKArrayRef>::retain(proposed);
     pending->tabId = tab->id;
@@ -227,9 +254,14 @@ void getContextMenuAsync(WKPageRef page, WKArrayRef proposed, WKContextMenuListe
         pending.release(), selectionForMenu);
 }
 
-void contextMenuItemSelected(WKPageRef, WKContextMenuItemRef item, const void*)
+void contextMenuItemSelected(WKPageRef, WKContextMenuItemRef item, const void* clientInfo)
 {
     WKContextMenuItemTag tag = WKContextMenuItemGetTag(item);
+    if (tag == kSummarizeTag) {
+        if (Tab* tab = tabFromClientInfo(clientInfo))
+            tab->window->summarizePage(tab, g_menuSelection);
+        return;
+    }
     if (tag < kWKContextMenuItemBaseApplicationTag)
         return;
     size_t index = tag - kWKContextMenuItemBaseApplicationTag;
@@ -703,6 +735,11 @@ void BrowserWindow::onDestroy()
     detachClients(m_toolbarPage);
     detachClients(m_sidebarPage);
     m_sidebarReady = false;
+    detachClients(m_assistantPage);
+    m_assistantReady = false;
+    for (int chat : m_assistantChats)
+        assistant::cancel(chat);
+    m_assistantChats.clear();
     for (auto& tab : m_tabs) {
         if (WKViewSetFullScreenClient)
             WKViewSetFullScreenClient(tab->view.get(), nullptr, nullptr);
@@ -778,6 +815,8 @@ void BrowserWindow::applyScaleFactor()
         WKPageSetCustomBackingScaleFactor(m_toolbarPage, scale);
     if (m_sidebarPage)
         WKPageSetCustomBackingScaleFactor(m_sidebarPage, scale);
+    if (m_assistantPage)
+        WKPageSetCustomBackingScaleFactor(m_assistantPage, scale);
     for (auto& tab : m_tabs)
         WKPageSetCustomBackingScaleFactor(tab->page, scale);
 }
@@ -870,6 +909,7 @@ void BrowserWindow::layout()
     int toolbar = std::min(toolbarHeight(), height);
 
     int side = std::min(sidebarWidth(), width / 2);
+    int assistant = std::min(assistantWidth(), std::max(0, (width - side) / 2));
 
     // Full screen: only the tab, across the whole window.
     bool fullScreen = isFullScreen();
@@ -877,17 +917,22 @@ void BrowserWindow::layout()
         ShowWindow(m_toolbarHwnd, fullScreen ? SW_HIDE : SW_SHOWNA);
     if (m_sidebarHwnd)
         ShowWindow(m_sidebarHwnd, fullScreen ? SW_HIDE : SW_SHOWNA);
+    if (m_assistantHwnd)
+        ShowWindow(m_assistantHwnd, fullScreen ? SW_HIDE : SW_SHOWNA);
     if (fullScreen) {
         toolbar = 0;
         side = 0;
+        assistant = 0;
     }
 
     if (m_toolbarHwnd && !fullScreen)
         MoveWindow(m_toolbarHwnd, 0, 0, width, toolbar, TRUE);
     if (m_sidebarHwnd && !fullScreen)
         MoveWindow(m_sidebarHwnd, 0, toolbar, side, std::max(0, height - toolbar), TRUE);
+    if (m_assistantHwnd && !fullScreen)
+        MoveWindow(m_assistantHwnd, width - assistant, toolbar, assistant, std::max(0, height - toolbar), TRUE);
 
-    RECT content = { side, toolbar, std::max(side, width), std::max(toolbar, height) };
+    RECT content = { side, toolbar, std::max(side, width - assistant), std::max(toolbar, height) };
     auto shown = shownTabs();
     auto rects = splitRects(content, shown.size());
     for (size_t i = 0; i < shown.size(); ++i) {
@@ -921,7 +966,8 @@ RECT BrowserWindow::contentRect() const
     int height = client.bottom - client.top;
     int toolbar = std::min(toolbarHeight(), height);
     int side = std::min(sidebarWidth(), width / 2);
-    return { side, toolbar, width, height };
+    int assistant = std::min(assistantWidth(), std::max(0, (width - side) / 2));
+    return { side, toolbar, std::max(side, width - assistant), height };
 }
 
 bool BrowserWindow::inSplit(int tabId) const
@@ -1112,6 +1158,272 @@ int BrowserWindow::sidebarWidth() const
     return static_cast<int>(std::lround(css * scaleFactor()));
 }
 
+// ---------------------------------------------------------------------------
+// Assistant panel (ui/assistant.html), on the right of the tabs. The chat
+// itself (the messages so far) lives in the panel; Prism runs the requests
+// to Ollama and passes the answer back as it comes.
+
+int BrowserWindow::assistantWidth() const
+{
+    if (!m_assistantHwnd)
+        return 0;
+    return static_cast<int>(std::lround(kAssistantCSSWidth * scaleFactor()));
+}
+
+void BrowserWindow::openAssistant()
+{
+    if (m_assistantHwnd)
+        return;
+    RECT rect = { };
+    m_assistantView = Ref<WKViewRef>::adopt(WKViewCreate(rect, engine::pageConfiguration(), m_hwnd));
+    WKViewSetIsInWindow(m_assistantView.get(), true);
+    m_assistantHwnd = WKViewGetWindow(m_assistantView.get());
+    m_assistantPage = WKViewGetPage(m_assistantView.get());
+    engine::configurePage(m_assistantPage, scaleFactor());
+
+    WKPageUIClientV6 uiClient = { };
+    uiClient.base.version = 6;
+    uiClient.base.clientInfo = this;
+    uiClient.runJavaScriptPrompt = assistantPrompt;
+    WKPageSetPageUIClient(m_assistantPage, &uiClient.base);
+
+    WKPageNavigationClientV3 navigationClient = { };
+    navigationClient.base.version = 3;
+    navigationClient.base.clientInfo = this;
+    navigationClient.decidePolicyForNavigationAction = assistantDecidePolicyForNavigationAction;
+    WKPageSetPageNavigationClient(m_assistantPage, &navigationClient.base);
+
+    engine::loadInternalPage(m_assistantPage, L"assistant");
+    layout();
+    pushState();
+}
+
+void BrowserWindow::closeAssistant()
+{
+    if (!m_assistantHwnd)
+        return;
+    for (int chat : m_assistantChats)
+        assistant::cancel(chat);
+    m_assistantChats.clear();
+    m_assistantQueue.clear();
+    detachClients(m_assistantPage);
+    m_assistantReady = false;
+    HWND hwnd = m_assistantHwnd;
+    m_assistantHwnd = nullptr;
+    m_assistantPage = nullptr;
+    m_assistantView.reset();
+    DestroyWindow(hwnd);
+    layout();
+    pushState();
+    focusContent();
+}
+
+void BrowserWindow::toggleAssistant()
+{
+    if (m_assistantHwnd)
+        closeAssistant();
+    else if (assistant::enabled())
+        openAssistant();
+}
+
+void BrowserWindow::assistantSettingsChanged()
+{
+    for (auto* window : s_windows) {
+        if (!assistant::enabled())
+            window->closeAssistant();
+        else if (window->m_assistantHwnd)
+            window->sendToAssistant(window->assistantStateJSON());
+        window->pushState();
+    }
+}
+
+std::string BrowserWindow::assistantStateJSON() const
+{
+    Tab* tab = activeTab();
+    std::string json = "{\"type\":\"state\",\"theme\":\"" + std::string(m_darkTheme ? "dark" : "light") + "\"";
+    json += ",\"palette\":" + util::jsonString(settings::palette());
+    json += ",\"accent\":" + util::jsonString(settings::accent());
+    json += ",\"chat\":" + std::string(assistant::chatEnabled() ? "true" : "false");
+    json += ",\"model\":" + json::quote(assistant::model());
+    json += ",\"page\":" + std::string(tab && !tab->extensionPages && !engine::isInternalURL(tab->url) ? "true" : "false");
+    json += ",\"title\":" + json::quote(tab ? util::toUTF8(tab->title) : std::string());
+    return json + "}";
+}
+
+void BrowserWindow::sendToAssistant(const std::string& messageJSON)
+{
+    if (!m_assistantPage)
+        return;
+    if (!m_assistantReady) {
+        m_assistantQueue.push_back(messageJSON);
+        return;
+    }
+    std::string script = "window.assistant && assistant.receive(" + messageJSON + ");\n;undefined;";
+    WKPageEvaluateJavaScriptInMainFrame(m_assistantPage, stringUTF8(script).get(), nullptr, nullptr);
+}
+
+namespace {
+
+// The readable text of a page, for a summary: its article or main part if
+// it has one, the whole page otherwise.
+const char* kPageTextScript = R"JS((function () {
+  var main = document.querySelector('article, main, [role=main]');
+  var element = main && main.innerText && main.innerText.length > 600 ? main : document.body;
+  var text = element ? element.innerText : '';
+  text = text.replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return JSON.stringify({ title: document.title || '', url: location.href, text: text.slice(0, 24000) });
+})())JS";
+
+struct PendingSummary {
+    HWND window;
+    int tabId;
+};
+
+BrowserWindow* liveWindow(HWND hwnd)
+{
+    return IsWindow(hwnd) ? BrowserWindow::fromHWND(hwnd) : nullptr;
+}
+
+} // namespace
+
+void BrowserWindow::summarizePage(Tab* tab, const std::string& selection)
+{
+    if (!tab || !assistant::enabled())
+        return;
+    openAssistant();
+    if (!selection.empty()) {
+        sendToAssistant("{\"type\":\"summarize\",\"selection\":true,\"title\":" + json::quote(util::toUTF8(tab->title)) + ",\"url\":" + json::quote(util::toUTF8(tab->url))
+            + ",\"text\":" + json::quote(selection) + "}");
+        return;
+    }
+    sendToAssistant("{\"type\":\"reading\",\"title\":" + json::quote(util::toUTF8(tab->title)) + "}");
+    auto* pending = new PendingSummary { m_hwnd, tab->id };
+    WKPageEvaluateJavaScriptInMainFrame(tab->page, stringUTF8(kPageTextScript).get(), pending, [](WKTypeRef result, WKErrorRef, void* context) {
+        std::unique_ptr<PendingSummary> pending(static_cast<PendingSummary*>(context));
+        BrowserWindow* window = liveWindow(pending->window);
+        if (!window)
+            return;
+        if (!result || WKGetTypeID(result) != WKStringGetTypeID()) {
+            window->sendToAssistant("{\"type\":\"readError\",\"error\":\"Prism couldn't read this page.\"}");
+            return;
+        }
+        // The page made this answer, so it's only read, never passed on as is.
+        json::Value page;
+        if (!json::parse(util::toUTF8(toWide(static_cast<WKStringRef>(result))), page) || page["text"].asString().empty()) {
+            window->sendToAssistant("{\"type\":\"readError\",\"error\":\"This page has no text to summarize.\"}");
+            return;
+        }
+        std::string text = page["text"].asString().substr(0, 24000 * 3);
+        window->sendToAssistant("{\"type\":\"summarize\",\"selection\":false,\"title\":" + json::quote(page["title"].asString().substr(0, 500))
+            + ",\"url\":" + json::quote(page["url"].asString().substr(0, 2000)) + ",\"text\":" + json::quote(text) + "}");
+    });
+}
+
+void BrowserWindow::assistantDecidePolicyForNavigationAction(WKPageRef, WKNavigationActionRef action, WKFramePolicyListenerRef listener, WKTypeRef, const void* clientInfo)
+{
+    // The panel only ever shows assistant.html; links in answers open in a tab.
+    auto request = Ref<WKURLRequestRef>::adopt(WKNavigationActionCopyRequest(action));
+    auto requestURL = Ref<WKURLRef>::adopt(WKURLRequestCopyURL(request.get()));
+    std::wstring target = toWide(requestURL.get());
+    if (engine::isInternalPage(target, L"assistant")) {
+        WKFramePolicyListenerUse(listener);
+        return;
+    }
+    WKFramePolicyListenerIgnore(listener);
+    if (schemeOf(target) == L"http" || schemeOf(target) == L"https")
+        windowFromClientInfo(clientInfo)->openBookmarkURL(target, L"foreground");
+}
+
+void BrowserWindow::assistantPrompt(WKPageRef, WKStringRef message, WKStringRef, WKFrameRef frame, WKSecurityOriginRef, WKPageRunJavaScriptPromptResultListenerRef listener, const void* clientInfo)
+{
+    auto* window = windowFromClientInfo(clientInfo);
+    std::wstring text = toWide(message);
+    std::string answer = "null";
+    bool mainFrame = frame && WKFrameIsMainFrame(frame);
+    if (mainFrame && text.rfind(L"prism:", 0) == 0) {
+        text = text.substr(6);
+        size_t newline = text.find(L'\n');
+        answer = window->handleAssistantCommand(text.substr(0, newline), newline == std::wstring::npos ? L"" : text.substr(newline + 1));
+    }
+    WKPageRunJavaScriptPromptResultListenerCall(listener, stringUTF8(answer).get());
+}
+
+std::string BrowserWindow::handleAssistantCommand(const std::wstring& command, const std::wstring& argument)
+{
+    if (command == L"ready") {
+        m_assistantReady = true;
+        auto queue = std::move(m_assistantQueue);
+        m_assistantQueue.clear();
+        sendToAssistant(assistantStateJSON());
+        for (auto& message : queue)
+            sendToAssistant(message);
+        return "true";
+    }
+    if (command == L"close") {
+        // After answering: closing destroys the page asking.
+        HWND hwnd = m_hwnd;
+        util::postToMainThread([hwnd] {
+            if (BrowserWindow* window = liveWindow(hwnd))
+                window->closeAssistant();
+        });
+        return "true";
+    }
+    if (command == L"settings") {
+        HWND hwnd = m_hwnd;
+        util::postToMainThread([hwnd] {
+            if (BrowserWindow* window = liveWindow(hwnd))
+                window->openInternalPage(L"settings", L"assistant");
+        });
+        return "true";
+    }
+    if (command == L"summarize") {
+        HWND hwnd = m_hwnd;
+        util::postToMainThread([hwnd] {
+            if (BrowserWindow* window = liveWindow(hwnd))
+                window->summarizePage(window->activeTab(), { });
+        });
+        return "true";
+    }
+    if (command == L"state")
+        return assistantStateJSON();
+    if (command == L"stop") {
+        int id = _wtoi(argument.c_str());
+        if (std::find(m_assistantChats.begin(), m_assistantChats.end(), id) != m_assistantChats.end())
+            assistant::cancel(id);
+        return "true";
+    }
+    if (command == L"send") {
+        // The messages so far, as [{role, content}].
+        std::string messages = util::toUTF8(argument);
+        json::Value parsed;
+        if (!json::parse(messages, parsed) || parsed.items().empty() || messages.size() > 512 * 1024)
+            return "0";
+        HWND hwnd = m_hwnd;
+        auto chatId = std::make_shared<int>(0);
+        assistant::Callbacks callbacks;
+        callbacks.onText = [hwnd, chatId](const std::string& piece) {
+            if (BrowserWindow* window = liveWindow(hwnd))
+                window->sendToAssistant("{\"type\":\"text\",\"id\":" + std::to_string(*chatId) + ",\"text\":" + json::quote(piece) + "}");
+        };
+        callbacks.onThinking = [hwnd, chatId] {
+            if (BrowserWindow* window = liveWindow(hwnd))
+                window->sendToAssistant("{\"type\":\"thinking\",\"id\":" + std::to_string(*chatId) + "}");
+        };
+        callbacks.onDone = [hwnd, chatId](const std::string& error) {
+            BrowserWindow* window = liveWindow(hwnd);
+            if (!window)
+                return;
+            auto& chats = window->m_assistantChats;
+            chats.erase(std::remove(chats.begin(), chats.end(), *chatId), chats.end());
+            window->sendToAssistant("{\"type\":\"done\",\"id\":" + std::to_string(*chatId) + ",\"error\":" + json::quote(error) + "}");
+        };
+        *chatId = assistant::chat(messages, std::move(callbacks));
+        m_assistantChats.push_back(*chatId);
+        return std::to_string(*chatId);
+    }
+    return "null";
+}
+
 void BrowserWindow::toolbarDecidePolicyForNavigationAction(WKPageRef, WKNavigationActionRef action, WKFramePolicyListenerRef listener, WKTypeRef, const void*)
 {
     // The toolbar may only ever show toolbar.html.
@@ -1201,6 +1513,8 @@ void BrowserWindow::handleToolbarCommand(const std::wstring& command, const std:
                 openInternalPage(L"settings", L"translation");
             pushState();
         }
+    } else if (command == L"assistant") {
+        toggleAssistant();
     } else if (command == L"passwords") {
         openInternalPage(L"passwords");
     } else if (command == L"extensions") {
@@ -1407,6 +1721,8 @@ void BrowserWindow::runToolbarScript(const std::string& script)
 
 void BrowserWindow::pushState()
 {
+    if (m_assistantReady)
+        sendToAssistant(assistantStateJSON());
     if (!m_toolbarReady && !m_sidebarReady)
         return;
     std::string json = "{\"version\":" + util::jsonString(PRISM_VERSION_WSTRING);
@@ -1435,6 +1751,8 @@ void BrowserWindow::pushState()
     json += ",\"sidebarCollapsed\":" + std::string(settings::verticalTabsCollapsed() ? "true" : "false");
     json += ",\"groupStyle\":" + util::jsonString(settings::groupStyle());
     json += ",\"homeButton\":" + std::string(settings::showHomeButton() ? "true" : "false");
+    json += ",\"assistantButton\":" + std::string(assistant::chatEnabled() || m_assistantHwnd ? "true" : "false");
+    json += ",\"assistantOpen\":" + std::string(m_assistantHwnd ? "true" : "false");
     json += ",\"hiddenActions\":" + settings::hiddenActionsJSON();
     json += ",\"groups\":[";
     for (size_t i = 0; i < m_groups.size(); ++i) {
@@ -2443,6 +2761,11 @@ void BrowserWindow::runJavaScriptPrompt(WKPageRef, WKStringRef text, WKStringRef
                 answer = privacy::handleCommand(command.substr(8), argument);
             else if (isSettings && command.rfind(L"translate.", 0) == 0)
                 answer = translate::handleCommand(command.substr(10), argument);
+            else if (isSettings && command.rfind(L"assistant.", 0) == 0) {
+                answer = assistant::handleCommand(command.substr(10), argument);
+                if (command == L"assistant.set")
+                    assistantSettingsChanged();
+            }
             else if (isSettings && command.rfind(L"aci.", 0) == 0)
                 answer = aci::handleCommand(command.substr(4), argument, tab->window->hwnd());
             else if (isSettings && command == L"perf.log")
@@ -2987,6 +3310,10 @@ bool BrowserWindow::handleBrowserShortcut(const MSG& msg)
         case 'E':
             if (!shift) return false;
             openInternalPage(L"extensions");
+            return true;
+        case 'A':
+            if (!shift || (!assistant::chatEnabled() && !m_assistantHwnd)) return false;
+            toggleAssistant();
             return true;
         case VK_OEM_COMMA:
             openInternalPage(L"settings");

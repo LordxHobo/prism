@@ -22,12 +22,19 @@
     <img class="logo" src="prism.svg" alt="">
     <div>
       <h1>What's new in Prism</h1>
-      <span class="version">Version 0.9.42</span>
+      <span class="version">Version 0.9.43</span>
     </div>
   </header>
 
   <div class="card">
-    <h2 style="margin-top:0">Reports for freezes</h2>
+    <h2 style="margin-top:0">An assistant on your PC</h2>
+    <p>Right-click a page and choose <b>Summarize page</b>, or select some text for <b>Summarize selection</b>. The summary opens in a panel on the right, where you can ask follow-up questions or anything else. Open and close the panel with the new sparkle button next to the passwords lock, or <b>Ctrl+Shift+A</b>.</p>
+    <p>The answers come from an AI model running on this computer in <b>Ollama</b> (free, from ollama.com). Nothing you ask or summarize is sent anywhere else. You pick the model in <b>Settings › Assistant</b>: it lists the ones Ollama already has and suggests a few to download, by the graphics card they need. Bigger models know more but need a stronger card.</p>
+    <p>Only want summaries? Turn off <b>Chat in the panel</b>: the button goes away and the panel just shows summaries. Turning off <b>Assistant</b> removes it all.</p>
+  </div>
+
+  <div class="card">
+    <h2>Reports for freezes</h2>
     <ul class="notes">
       <li>Right-click a tab and choose <strong>Save a report about this tab</strong> while it's frozen or stuttering. Prism writes down what every part of the tab is doing at that moment, saves it in a file, and opens the folder so you can send it along.</li>
       <li>For new WebKit builds, Prism can download WebKit's debugging symbols once, so the report names the functions involved. It asks first.</li>

@@ -845,6 +845,9 @@ window.prism = {
     // Extensions don't run in private windows unless that's allowed.
     $('extensions').hidden = !extensionsHere;
     $('home').hidden = !state.homeButton;
+    $('assistant').hidden = !state.assistantButton;
+    $('assistant').classList.toggle('pressed', !!state.assistantOpen);
+    $('assistant').setAttribute('aria-pressed', state.assistantOpen ? 'true' : 'false');
     if (/^#[0-9a-f]{6}$/i.test(state.accent || '')) {
       root.style.setProperty('--accent', state.accent);
       root.style.setProperty('--field-focus', state.accent);
@@ -962,6 +965,7 @@ elements.extensions.addEventListener('click', () => {
 });
 $('home').addEventListener('click', () => send('home'));
 $('passwords').addEventListener('click', () => send('passwords'));
+$('assistant').addEventListener('click', () => send('assistant'));
 elements.aci.addEventListener('click', () => send('aci'));
 elements.translate.addEventListener('click', () => {
   const rect = elements.translate.getBoundingClientRect();

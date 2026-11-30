@@ -790,3 +790,107 @@ $('translateRemoveAll').addEventListener('click', () => {
   if (window.confirm('Delete every downloaded language? They download again when needed.')) showTranslate(ask('translate.removeAll'));
 });
 showTranslate(ask('translate.get'));
+
+// ---- Assistant ----------------------------------------------------------------------
+let assistantTimer = 0;
+let assistantData = null;
+let assistantModels = null;
+function gigabytes(bytes) {
+  return (bytes / 1e9).toFixed(1) + ' GB';
+}
+function showAssistantModels(models) {
+  if (models) assistantModels = models;
+  const data = assistantData;
+  if (!data || !assistantModels) return;
+  const running = assistantModels.running;
+  $('assistantStatus').textContent = running
+    ? 'Ollama is running' + (assistantModels.models.length ? ', with ' + assistantModels.models.length + ' model' + (assistantModels.models.length === 1 ? '' : 's') + '.' : ', with no models yet. Download one below.')
+    : assistantModels.error + ' Install Ollama from ollama.com/download and start it, then check again.';
+  const select = $('assistantModel');
+  select.textContent = '';
+  const names = assistantModels.models.map((model) => model.name);
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = 'Choose a model';
+  select.appendChild(none);
+  for (const model of assistantModels.models) {
+    const option = document.createElement('option');
+    option.value = model.name;
+    option.textContent = model.name + ' (' + gigabytes(model.size) + ')';
+    select.appendChild(option);
+  }
+  if (data.model && !names.includes(data.model)) {
+    const option = document.createElement('option');
+    option.value = data.model;
+    option.textContent = data.model + (running ? ' (not in Ollama)' : '');
+    select.appendChild(option);
+  }
+  select.value = data.model || '';
+  $('assistantModelHelp').textContent = running && !names.length ? 'Download a model first.' : 'One of the models in Ollama.';
+  const list = $('assistantSuggestions');
+  list.textContent = '';
+  const pulling = data.pull && data.pull.active;
+  for (const suggestion of data.suggestions || []) {
+    const have = names.includes(suggestion.name) || names.includes(suggestion.name + ':latest');
+    const isUsed = data.model === suggestion.name;
+    const row = translateRow(suggestion.name, suggestion.size + ', for ' + suggestion.fits + '. ' + suggestion.note,
+      have ? (isUsed ? null : 'Use') : 'Download', () => {
+        if (have) showAssistant(ask('assistant.set', 'model\n' + suggestion.name));
+        else showAssistant(ask('assistant.pull', suggestion.name) && ask('assistant.get'));
+      });
+    const button = row.querySelector('button');
+    if (button && !have) button.disabled = !running || pulling;
+    if (isUsed) {
+      const tag = document.createElement('span');
+      tag.className = 'dim';
+      tag.textContent = 'In use';
+      row.appendChild(tag);
+    }
+    list.appendChild(row);
+  }
+}
+function showAssistant(data) {
+  if (!data) return;
+  assistantData = data;
+  $('assistantEnabled').checked = !!data.enabled;
+  $('assistantChat').checked = !!data.chat;
+  $('assistantChat').disabled = !data.enabled;
+  if (document.activeElement !== $('assistantEndpoint')) $('assistantEndpoint').value = data.endpoint;
+  const pull = data.pull;
+  const progress = $('assistantProgress');
+  progress.hidden = !pull;
+  if (pull) {
+    if (pull.error) progress.textContent = 'Couldn’t download ' + pull.name + ': ' + pull.error;
+    else if (!pull.active) progress.textContent = pull.name + ' is downloaded.';
+    else if (pull.total) progress.textContent = 'Downloading ' + pull.name + ': ' + Math.floor(pull.completed / pull.total * 100) + '% of ' + gigabytes(pull.total);
+    else progress.textContent = 'Downloading ' + pull.name + ': ' + pull.status;
+  }
+  clearTimeout(assistantTimer);
+  if (pull && pull.active) {
+    assistantTimer = setTimeout(() => {
+      const next = ask('assistant.get');
+      // Finished: the new model is in Ollama now (and used if none was chosen).
+      if (next && next.pull && !next.pull.active && !next.pull.error) {
+        if (!next.model) {
+          showAssistant(ask('assistant.set', 'model\n' + next.pull.name));
+          showAssistantModels(ask('assistant.models'));
+          return;
+        }
+        showAssistantModels(ask('assistant.models'));
+      }
+      showAssistant(next);
+    }, 1000);
+  }
+  showAssistantModels();
+}
+$('assistantEnabled').addEventListener('change', () => showAssistant(ask('assistant.set', 'enabled\n' + ($('assistantEnabled').checked ? '1' : '0'))));
+$('assistantChat').addEventListener('change', () => showAssistant(ask('assistant.set', 'chat\n' + ($('assistantChat').checked ? '1' : '0'))));
+$('assistantModel').addEventListener('change', () => showAssistant(ask('assistant.set', 'model\n' + $('assistantModel').value)));
+$('assistantEndpoint').addEventListener('change', () => {
+  showAssistant(ask('assistant.set', 'endpoint\n' + $('assistantEndpoint').value.trim()));
+  showAssistantModels(ask('assistant.models'));
+});
+$('assistantCheck').addEventListener('click', () => showAssistantModels(ask('assistant.models')));
+showAssistant(ask('assistant.get'));
+// Ollama answers on its own time; asked once the page is showing.
+setTimeout(() => showAssistantModels(ask('assistant.models')), 0);

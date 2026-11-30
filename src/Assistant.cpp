@@ -1,0 +1,352 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#include "Assistant.h"
+
+#include "Json.h"
+#include "Util.h"
+
+#include <windows.h>
+#include <winhttp.h>
+
+#include <atomic>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+namespace assistant {
+
+namespace {
+
+// Models Settings suggests, by graphics card memory. The user picks; any
+// model Ollama has works.
+struct Suggestion {
+    const char* name;
+    const char* size;
+    const char* fits;
+    const char* note;
+};
+const Suggestion kSuggestions[] = {
+    { "gemma4:e2b-it-qat", "4.3 GB", "8 GB graphics cards", "Quick summaries; basic general knowledge." },
+    { "qwen3.5:9b", "6.6 GB", "12 GB graphics cards", "Good summaries and general knowledge; thinks before answering." },
+    { "gemma4:12b", "7.6 GB", "12 GB graphics cards", "Good summaries and general knowledge." },
+    { "gpt-oss:20b", "14 GB", "16 GB graphics cards (or 16 GB of memory, slower)", "The best general knowledge of these; thinks before answering." },
+};
+
+std::wstring endpoint()
+{
+    std::wstring value = util::readSetting(L"AssistantEndpoint", L"http://127.0.0.1:11434");
+    while (!value.empty() && value.back() == L'/')
+        value.pop_back();
+    return value.empty() ? L"http://127.0.0.1:11434" : value;
+}
+
+struct Handle {
+    HINTERNET value { nullptr };
+    ~Handle()
+    {
+        if (value)
+            WinHttpCloseHandle(value);
+    }
+};
+
+// One request to Ollama. onLine gets each line of a streamed answer (it
+// returns false to stop); without it, the body is collected.
+bool requestOllama(const wchar_t* method, const std::wstring& path, const std::string& body, std::function<bool(const std::string&)> onLine,
+    std::string* collected, int* status, std::string& error, DWORD receiveTimeout = 600000)
+{
+    std::wstring url = endpoint() + path;
+    URL_COMPONENTS parts = { sizeof(parts) };
+    wchar_t host[256] = { }, urlPath[2048] = { };
+    parts.lpszHostName = host;
+    parts.dwHostNameLength = 256;
+    parts.lpszUrlPath = urlPath;
+    parts.dwUrlPathLength = 2048;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts)) {
+        error = "The Ollama address in Settings isn't valid.";
+        return false;
+    }
+    Handle session;
+    // Ollama is on this computer (or the address set): no proxy.
+    session.value = WinHttpOpen(L"Prism", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session.value) {
+        error = "Couldn't start a connection.";
+        return false;
+    }
+    WinHttpSetTimeouts(session.value, 3000, 3000, 30000, static_cast<int>(receiveTimeout));
+    Handle connection;
+    connection.value = WinHttpConnect(session.value, host, parts.nPort, 0);
+    Handle request;
+    if (connection.value)
+        request.value = WinHttpOpenRequest(connection.value, method, urlPath, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+            parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
+    const wchar_t* headers = L"Content-Type: application/json\r\n";
+    if (!request.value
+        || !WinHttpSendRequest(request.value, body.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers, body.empty() ? 0 : static_cast<DWORD>(-1L),
+            body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()), static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0)
+        || !WinHttpReceiveResponse(request.value, nullptr)) {
+        error = "Ollama isn't running (nothing answered at " + util::toUTF8(endpoint()) + ").";
+        return false;
+    }
+    DWORD code = 0, size = sizeof(code);
+    WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &size, WINHTTP_NO_HEADER_INDEX);
+    if (status)
+        *status = static_cast<int>(code);
+    std::string pending;
+    for (;;) {
+        DWORD available = 0;
+        if (!WinHttpQueryDataAvailable(request.value, &available)) {
+            error = "The connection to Ollama broke off.";
+            return false;
+        }
+        if (!available)
+            break;
+        std::string chunk(available, '\0');
+        DWORD read = 0;
+        if (!WinHttpReadData(request.value, chunk.data(), available, &read)) {
+            error = "The connection to Ollama broke off.";
+            return false;
+        }
+        chunk.resize(read);
+        if (!onLine) {
+            collected->append(chunk);
+            if (collected->size() > 16 * 1024 * 1024)
+                break;
+            continue;
+        }
+        pending += chunk;
+        size_t newline;
+        while ((newline = pending.find('\n')) != std::string::npos) {
+            std::string line = pending.substr(0, newline);
+            pending.erase(0, newline + 1);
+            if (!line.empty() && !onLine(line))
+                return true;
+        }
+    }
+    if (onLine && !pending.empty())
+        onLine(pending);
+    return true;
+}
+
+// ---- Chats ------------------------------------------------------------------------------
+
+std::mutex g_chatLock;
+std::map<int, std::shared_ptr<std::atomic<bool>>> g_cancelled;
+int g_nextChat = 1;
+
+// ---- Downloading a model ----------------------------------------------------------------
+
+struct Pull {
+    bool active { false };
+    std::string name, status, error;
+    uint64_t completed { 0 }, total { 0 };
+};
+std::mutex g_pullLock;
+Pull g_pull;
+
+void startPull(const std::string& name)
+{
+    {
+        std::lock_guard<std::mutex> lock(g_pullLock);
+        if (g_pull.active)
+            return;
+        g_pull = Pull();
+        g_pull.active = true;
+        g_pull.name = name;
+        g_pull.status = "Starting";
+    }
+    std::thread([name] {
+        std::string error;
+        int status = 0;
+        bool ok = requestOllama(L"POST", L"/api/pull", "{\"model\":" + json::quote(name) + ",\"stream\":true}", [](const std::string& line) {
+            json::Value value;
+            if (!json::parse(line, value))
+                return true;
+            std::lock_guard<std::mutex> lock(g_pullLock);
+            if (value.has("error")) {
+                g_pull.error = value["error"].asString();
+                return false;
+            }
+            g_pull.status = value["status"].asString();
+            if (value.has("total")) {
+                g_pull.total = static_cast<uint64_t>(value["total"].asNumber());
+                g_pull.completed = static_cast<uint64_t>(value["completed"].asNumber());
+            }
+            return true;
+        }, nullptr, &status, error, 3600000);
+        std::lock_guard<std::mutex> lock(g_pullLock);
+        g_pull.active = false;
+        if (!ok)
+            g_pull.error = error;
+        else if (status >= 400 && g_pull.error.empty())
+            g_pull.error = "Ollama couldn't download it (" + std::to_string(status) + ").";
+        if (g_pull.error.empty())
+            g_pull.status = "success";
+    }).detach();
+}
+
+std::string pullJSON()
+{
+    std::lock_guard<std::mutex> lock(g_pullLock);
+    if (g_pull.name.empty())
+        return "null";
+    return "{\"name\":" + json::quote(g_pull.name) + ",\"active\":" + (g_pull.active ? "true" : "false") + ",\"status\":" + json::quote(g_pull.status)
+        + ",\"error\":" + json::quote(g_pull.error) + ",\"completed\":" + std::to_string(g_pull.completed) + ",\"total\":" + std::to_string(g_pull.total) + "}";
+}
+
+// The models Ollama has, or why there aren't any.
+std::string modelsJSON()
+{
+    std::string body, error;
+    int status = 0;
+    if (!requestOllama(L"GET", L"/api/tags", { }, nullptr, &body, &status, error, 5000))
+        return "{\"running\":false,\"error\":" + json::quote(error) + ",\"models\":[]}";
+    json::Value root;
+    std::string list = "[";
+    if (json::parse(body, root)) {
+        for (auto& model : root["models"].items()) {
+            std::string name = model["name"].asString();
+            if (name.empty())
+                continue;
+            list += std::string(list.size() > 1 ? "," : "") + "{\"name\":" + json::quote(name) + ",\"size\":" + std::to_string(static_cast<uint64_t>(model["size"].asNumber())) + "}";
+        }
+    }
+    return "{\"running\":true,\"error\":\"\",\"models\":" + list + "]}";
+}
+
+std::string suggestionsJSON()
+{
+    std::string json = "[";
+    for (auto& s : kSuggestions) {
+        json += std::string(json.size() > 1 ? "," : "") + "{\"name\":" + json::quote(s.name) + ",\"size\":" + json::quote(s.size) + ",\"fits\":" + json::quote(s.fits)
+            + ",\"note\":" + json::quote(s.note) + "}";
+    }
+    return json + "]";
+}
+
+} // namespace
+
+bool enabled()
+{
+    return util::readSetting(L"AssistantEnabled", L"1") == L"1";
+}
+
+bool chatEnabled()
+{
+    return enabled() && util::readSetting(L"AssistantChat", L"1") == L"1";
+}
+
+std::string model()
+{
+    return util::toUTF8(util::readSetting(L"AssistantModel", L""));
+}
+
+int chat(const std::string& messagesJSON, Callbacks callbacks)
+{
+    int id;
+    auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    {
+        std::lock_guard<std::mutex> lock(g_chatLock);
+        id = g_nextChat++;
+        g_cancelled[id] = cancelled;
+    }
+    std::string name = model();
+    auto shared = std::make_shared<Callbacks>(std::move(callbacks));
+    if (name.empty()) {
+        {
+            std::lock_guard<std::mutex> lock(g_chatLock);
+            g_cancelled.erase(id);
+        }
+        util::postToMainThread([shared] { shared->onDone("Choose a model in Settings > Assistant first."); });
+        return id;
+    }
+    // A long page needs more than Ollama's default context.
+    std::string body = "{\"model\":" + json::quote(name) + ",\"messages\":" + messagesJSON + ",\"stream\":true,\"keep_alive\":\"10m\",\"options\":{\"num_ctx\":8192}}";
+    std::thread([id, body, shared, cancelled] {
+        std::string error, serverError;
+        int status = 0;
+        bool thinkingShown = false;
+        bool ok = requestOllama(L"POST", L"/api/chat", body, [&](const std::string& line) {
+            if (cancelled->load())
+                return false;
+            json::Value value;
+            if (!json::parse(line, value))
+                return true;
+            if (value.has("error")) {
+                serverError = value["error"].asString();
+                return false;
+            }
+            std::string text = value["message"]["content"].asString();
+            if (!text.empty()) {
+                util::postToMainThread([shared, text] { shared->onText(text); });
+            } else if (!thinkingShown && !value["message"]["thinking"].asString().empty()) {
+                thinkingShown = true;
+                util::postToMainThread([shared] {
+                    if (shared->onThinking)
+                        shared->onThinking();
+                });
+            }
+            return !value["done"].asBool();
+        }, nullptr, &status, error);
+        std::string result;
+        if (!ok)
+            result = error;
+        else if (!serverError.empty())
+            result = status == 404 ? "Ollama doesn't have this model. Download it in Settings > Assistant." : "Ollama: " + serverError;
+        if (cancelled->load())
+            result.clear();
+        {
+            std::lock_guard<std::mutex> lock(g_chatLock);
+            g_cancelled.erase(id);
+        }
+        util::postToMainThread([shared, result] { shared->onDone(result); });
+    }).detach();
+    return id;
+}
+
+void cancel(int id)
+{
+    std::lock_guard<std::mutex> lock(g_chatLock);
+    auto found = g_cancelled.find(id);
+    if (found != g_cancelled.end())
+        found->second->store(true);
+}
+
+std::string handleCommand(const std::wstring& command, const std::wstring& argument)
+{
+    std::string arg = util::toUTF8(argument);
+    if (command == L"get") {
+        return "{\"enabled\":" + std::string(enabled() ? "true" : "false") + ",\"chat\":" + (chatEnabled() ? "true" : "false")
+            + ",\"endpoint\":" + json::quote(util::toUTF8(endpoint())) + ",\"model\":" + json::quote(model())
+            + ",\"suggestions\":" + suggestionsJSON() + ",\"pull\":" + pullJSON() + "}";
+    }
+    if (command == L"models")
+        return modelsJSON();
+    if (command == L"pullStatus")
+        return pullJSON();
+    if (command == L"pull") {
+        if (!arg.empty() && arg.size() < 200 && arg.find_first_of(" \"\\\n") == std::string::npos)
+            startPull(arg);
+        return pullJSON();
+    }
+    if (command == L"set") {
+        size_t newline = arg.find('\n');
+        std::string key = arg.substr(0, newline), value = newline == std::string::npos ? std::string() : arg.substr(newline + 1);
+        if (key == "enabled" && (value == "0" || value == "1"))
+            util::writeSetting(L"AssistantEnabled", util::fromUTF8(value));
+        else if (key == "chat" && (value == "0" || value == "1"))
+            util::writeSetting(L"AssistantChat", util::fromUTF8(value));
+        else if (key == "model" && value.size() < 200)
+            util::writeSetting(L"AssistantModel", util::fromUTF8(value));
+        else if (key == "endpoint" && value.size() < 300 && (value.rfind("http://", 0) == 0 || value.rfind("https://", 0) == 0))
+            util::writeSetting(L"AssistantEndpoint", util::fromUTF8(value));
+        else if (key == "endpoint" && value.empty())
+            util::writeSetting(L"AssistantEndpoint", L"http://127.0.0.1:11434");
+        return handleCommand(L"get", L"");
+    }
+    return "null";
+}
+
+} // namespace assistant

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.43
+
+- **Assistant** (`src/Assistant.cpp`, `ui/assistant.html/.js/.css`): summaries and a chat answered by a model in Ollama (`AssistantEndpoint`, `http://127.0.0.1:11434` by default, no proxy). Requests are streamed with WinHTTP (`/api/chat`, NDJSON, `num_ctx` 8192, `keep_alive` 10m) on a worker thread and passed to the panel piece by piece; reasoning models show "Thinking" until their answer starts. Settings › Assistant lists Ollama's models (`/api/tags`), chooses one (`AssistantModel`, no default), and downloads suggested ones (`/api/pull`, with progress).
+- **Panel**: a third WebKit view on the right of the tabs (380 CSS px, at most half of what the tabs had; `layout()` and `contentRect()` give the rest to the tabs and split view), toggled by the toolbar's assistant button or Ctrl+Shift+A, hidden in full screen. It may only show `assistant.html`; links in answers open in a new tab. Model text is escaped before a small Markdown subset is applied.
+- **Summarize page / Summarize selection** in the page's right-click menu (`kSummarizeTag`) on web pages. The page's text (its `article`/`main` if it has a long one, else `body.innerText`, up to 24,000 characters) is read in the page, parsed and re-quoted before it reaches the panel.
+- **Settings**: `AssistantEnabled` (menu item and panel) and `AssistantChat` (toolbar button and chat box; off leaves a summaries-only panel).
+
 ## 0.9.42
 
 - **Tab reports** (`src/TabReport.cpp`, tab menu › Save a report about this tab): the call stack of every thread of the tab's page process and of WebKit's GPU process (`WKPageGetProcessIdentifier`, `WKPageGetGPUProcessIdentifier`, both optional), read with dbghelp's `StackWalk64` while each thread is suspended, plus thread names, module + offset per frame, function and line when symbols are there, and the media environment variables. Written to `<data>\reports\tab-report-*.txt` with a small dump of the page process (`page-*.dmp`); Explorer opens on it.

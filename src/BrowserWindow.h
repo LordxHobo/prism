@@ -100,6 +100,12 @@ public:
     static void evaluateInInternalPages(const std::wstring& name, const std::string& script);
     static bool registerWindowClass(HINSTANCE);
     static BrowserWindow* fromHWND(HWND);
+
+    // The assistant panel on the right (ui/assistant.html): summaries, and a
+    // chat unless that's turned off in Settings.
+    void summarizePage(Tab*, const std::string& selection);
+    void toggleAssistant();
+    static void assistantSettingsChanged();
     static size_t windowCount();
 
     HWND hwnd() const { return m_hwnd; }
@@ -145,6 +151,12 @@ private:
     void createSidebar();
     void destroySidebar();
     int sidebarWidth() const; // device pixels, 0 without vertical tabs
+    void openAssistant();
+    void closeAssistant();
+    int assistantWidth() const; // device pixels, 0 when closed
+    std::string handleAssistantCommand(const std::wstring& command, const std::wstring& argument);
+    void sendToAssistant(const std::string& messageJSON);
+    std::string assistantStateJSON() const;
     void layout();
 
     // Split view: up to four tabs side by side. Selecting one of them shows
@@ -207,6 +219,8 @@ private:
     static void contextMenuDidCreateDownload(WKPageRef, WKDownloadRef, const void*);
     static void toolbarDecidePolicyForNavigationAction(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef, WKTypeRef, const void*);
     static void toolbarPrompt(WKPageRef, WKStringRef, WKStringRef, WKFrameRef, WKSecurityOriginRef, WKPageRunJavaScriptPromptResultListenerRef, const void*);
+    static void assistantPrompt(WKPageRef, WKStringRef, WKStringRef, WKFrameRef, WKSecurityOriginRef, WKPageRunJavaScriptPromptResultListenerRef, const void*);
+    static void assistantDecidePolicyForNavigationAction(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef, WKTypeRef, const void*);
     static void didCommitNavigation(WKPageRef, WKNavigationRef, WKTypeRef, const void*);
     static void didSameDocumentNavigation(WKPageRef, WKNavigationRef, WKSameDocumentNavigationType, WKTypeRef, const void*);
     static void decidePolicyForGeolocation(WKPageRef, WKFrameRef, WKSecurityOriginRef, WKGeolocationPermissionRequestRef, const void*);
@@ -291,6 +305,12 @@ private:
     WKPageRef m_sidebarPage { };
     HWND m_sidebarHwnd { };
     bool m_sidebarReady { false };
+    wk::Ref<WKViewRef> m_assistantView;
+    WKPageRef m_assistantPage { };
+    HWND m_assistantHwnd { };
+    bool m_assistantReady { false };
+    std::vector<std::string> m_assistantQueue; // messages for the panel before it has loaded
+    std::vector<int> m_assistantChats;          // answers still coming
     std::vector<TabGroup> m_groups;
     std::vector<TabGroup> m_pendingGroups;
     std::vector<int> m_pendingTabGroups;

@@ -21,6 +21,7 @@
     <a href="#customcss">Custom CSS</a>
     <a href="#reading">Reading views</a>
     <a href="#translation">Translation</a>
+    <a href="#assistant">Assistant</a>
     <a href="#privacy">Privacy</a>
     <a href="#permissions">Site permissions</a>
     <a href="#shields">Shields</a>
@@ -382,6 +383,57 @@
       <div class="card" id="translateAlwaysCard" hidden>
         <h2>Always translated</h2>
         <div id="translateAlways"></div>
+      </div>
+    </section>
+
+    <section id="assistant">
+      <h1>Assistant</h1>
+      <p class="dim">Prism’s assistant summarizes pages and answers questions with an AI model running on this computer in <a href="https://ollama.com/download">Ollama</a> (free, for Windows). What you ask and the pages you summarize aren’t sent anywhere else. You choose the model; bigger ones know more but need a stronger graphics card. Answers can be wrong, so check what matters.</p>
+
+      <div class="row">
+        <div class="label">
+          <span class="title">Assistant</span>
+          <p class="dim"><b>Summarize page</b> in the right-click menu, with the summary in a panel on the right.</p>
+        </div>
+        <label class="switch"><input type="checkbox" id="assistantEnabled"><span></span></label>
+      </div>
+      <div class="row sub">
+        <div class="label">
+          <span class="title">Chat in the panel</span>
+          <p class="dim">The assistant button in the toolbar (Ctrl+Shift+A) and asking your own questions. Off: the panel only shows summaries.</p>
+        </div>
+        <label class="switch"><input type="checkbox" id="assistantChat"><span></span></label>
+      </div>
+
+      <div class="card">
+        <h2>Ollama</h2>
+        <p class="dim" id="assistantStatus"></p>
+        <div class="row">
+          <div class="label">
+            <span class="title">Address</span>
+            <p class="dim">Where Ollama answers. Change it only if you run Ollama somewhere else.</p>
+          </div>
+          <div class="control"><input id="assistantEndpoint" type="url" spellcheck="false" placeholder="http://127.0.0.1:11434"></div>
+        </div>
+        <div class="buttons"><button class="button secondary" id="assistantCheck">Check again</button></div>
+      </div>
+
+      <div class="card">
+        <h2>Model</h2>
+        <div class="row">
+          <div class="label">
+            <span class="title">Use</span>
+            <p class="dim" id="assistantModelHelp"></p>
+          </div>
+          <div class="control"><select id="assistantModel"></select></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Download a model</h2>
+        <p class="dim">A few that work well, by the graphics card they need. Ollama downloads them from its own library; any other model from <a href="https://ollama.com/search">ollama.com</a> works too (in Command Prompt: <code>ollama pull</code> and its name).</p>
+        <p class="dim" id="assistantProgress" hidden></p>
+        <div id="assistantSuggestions"></div>
       </div>
     </section>
 
