@@ -106,6 +106,10 @@ public:
     void summarizePage(Tab*, const std::string& selection);
     void toggleAssistant();
     static void assistantSettingsChanged();
+
+    // Mouse shortcuts from web pages (ui/mouse-page.js): links opened with
+    // the middle button, Ctrl or Shift.
+    static void pageMouseMessage(WKPageRef, const std::string& message);
     static size_t windowCount();
 
     HWND hwnd() const { return m_hwnd; }
@@ -311,6 +315,7 @@ private:
     bool m_assistantReady { false };
     std::vector<std::string> m_assistantQueue; // messages for the panel before it has loaded
     std::vector<int> m_assistantChats;          // answers still coming
+    int m_wheelZoom { 0 };                      // Ctrl+wheel not yet a zoom step
     std::vector<TabGroup> m_groups;
     std::vector<TabGroup> m_pendingGroups;
     std::vector<int> m_pendingTabGroups;

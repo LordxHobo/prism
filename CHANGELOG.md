@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.44
+
+- **Mouse shortcuts for links** (`ui/mouse-page.js`): a script in a world of Prism's own (`prism-mouse`, added to every content-script payload, private windows too) in every frame. Trusted `auxclick` (middle button) and Ctrl/Shift `click` events on `a`/`area` links to http(s) that the page didn't `preventDefault()` are cancelled and sent to Prism (`BrowserWindow::pageMouseMessage`): new background tab, new foreground tab (Ctrl+Shift, Shift+middle), or new window (Shift; a private one from a private window). WebKit's C API doesn't say which mouse button or keys started a navigation, hence the script.
+- **Ctrl+mouse wheel zooms** (`WM_MOUSEWHEEL` in `BrowserWindow`): WebKit's view passes Ctrl+wheel on to the window; over the tabs, every half notch (`WHEEL_DELTA / 2`) is one 10% zoom step. Not done in the page, where a non-passive wheel listener would slow scrolling.
+
 ## 0.9.43
 
 - **Assistant** (`src/Assistant.cpp`, `ui/assistant.html/.js/.css`): summaries and a chat answered by a model in Ollama (`AssistantEndpoint`, `http://127.0.0.1:11434` by default, no proxy). Requests are streamed with WinHTTP (`/api/chat`, NDJSON, `num_ctx` 8192, `keep_alive` 10m) on a worker thread and passed to the panel piece by piece; reasoning models show "Thinking" until their answer starts. Settings › Assistant lists Ollama's models (`/api/tags`), chooses one (`AssistantModel`, no default), and downloads suggested ones (`/api/pull`, with progress).

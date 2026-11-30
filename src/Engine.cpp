@@ -475,10 +475,23 @@ void privateExtensionsChanged()
         WKContextPostMessageToInjectedBundle(s_privateContext.get(), stringUTF8("prism:contentScripts").get(), stringUTF8(contentScriptsPayload(true)).get());
 }
 
+// Prism's mouse shortcuts in pages (ui/mouse-page.js), in a world of their
+// own ("prism-mouse"), in every window, private ones too.
+static std::string withMouseShortcuts(const std::string& payload)
+{
+    static const std::string source = util::readFile(util::exeDirectory() + L"\\ui\\mouse-page.js");
+    if (source.empty())
+        return payload;
+    size_t newline = payload.find('\n');
+    int count = newline == std::string::npos ? 0 : atoi(payload.substr(0, newline).c_str());
+    std::string rest = newline == std::string::npos ? std::string() : payload.substr(newline + 1);
+    return std::to_string(count + 1) + "\nprism-mouse\t" + std::to_string(source.size()) + "\n" + source + rest;
+}
+
 std::string contentScriptsPayload(bool privateContext)
 {
     std::string payload = privateContext && !settings::extensionsInPrivate() ? std::string("0\n") : extensions::contentScriptsPayload();
-    return translate::withTranslator(payload.empty() ? std::string("0\n") : payload);
+    return withMouseShortcuts(translate::withTranslator(payload.empty() ? std::string("0\n") : payload));
 }
 
 void sendContentScripts()

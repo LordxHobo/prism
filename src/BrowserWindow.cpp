@@ -655,6 +655,23 @@ LRESULT BrowserWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
             }
         }
         return 0;
+    case WM_MOUSEWHEEL:
+        // Ctrl+wheel over a page: WebKit leaves it to us. Zoom a step per
+        // notch; a touchpad pinch comes in small steps that add up.
+        if (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL) {
+            POINT point = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            ScreenToClient(m_hwnd, &point);
+            RECT content = contentRect();
+            if (!PtInRect(&content, point))
+                return 0;
+            m_wheelZoom += GET_WHEEL_DELTA_WPARAM(wParam);
+            if (std::abs(m_wheelZoom) >= WHEEL_DELTA / 2) {
+                zoom(m_wheelZoom > 0 ? 1.1 : 1 / 1.1);
+                m_wheelZoom = 0;
+            }
+            return 0;
+        }
+        break;
     case WM_APPCOMMAND:
         switch (GET_APPCOMMAND_LPARAM(lParam)) {
         case APPCOMMAND_BROWSER_BACKWARD:
@@ -3156,6 +3173,38 @@ void BrowserWindow::showMenu(int x, int y)
         break;
     }
     }
+}
+
+void BrowserWindow::pageMouseMessage(WKPageRef page, const std::string& message)
+{
+    json::Value parsed;
+    if (message.size() > 16 * 1024 || !json::parse(message, parsed) || parsed["op"].asString() != "open")
+        return;
+    BrowserWindow* window = nullptr;
+    Tab* opener = nullptr;
+    for (auto* candidate : s_windows) {
+        for (auto& tab : candidate->m_tabs) {
+            if (tab->page == page) {
+                window = candidate;
+                opener = tab.get();
+            }
+        }
+    }
+    if (!window || !opener)
+        return;
+    std::wstring url = util::fromUTF8(parsed["url"].asString());
+    std::wstring scheme = schemeOf(url);
+    if (scheme != L"http" && scheme != L"https")
+        return;
+    std::string how = parsed["how"].asString();
+    if (how == "window") {
+        if (window->isPrivate())
+            BrowserWindow::openPrivate({ url });
+        else
+            BrowserWindow::open({ url });
+        return;
+    }
+    window->newTab(url, how == "foreground");
 }
 
 void BrowserWindow::zoom(double factor)

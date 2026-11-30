@@ -1691,6 +1691,12 @@ void handleBundleContentMessage(WKPageRef page, const std::string& body)
         });
         return;
     }
+    if (extensionId == "prism-mouse") {
+        // Prism's mouse shortcuts (ui/mouse-page.js), from their world.
+        BrowserWindow::pageMouseMessage(page, text);
+        listener.send("{\"ok\":true,\"result\":null}");
+        return;
+    }
     if (extensionId == "prism-aci") {
         // Prism's own reading views (Aci.cpp), from their world.
         listener.send("{\"ok\":true,\"result\":" + aci::handleMessage(page, text) + "}");
