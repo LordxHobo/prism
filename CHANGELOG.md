@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.45
+
+- **Crash closing the assistant panel**: `closeAssistant()` (and `destroySidebar()`, and the translator's `closeEngine()`) released the `WKViewRef` before destroying its window. The release freed WebKit's `WebView` while its HWND still existed, so the `WM_WINDOWPOSCHANGED` that `DestroyWindow` sends went to a freed view (`WebView::wndProc` → `windowAncestryDidChange` → `WebPageProxy::activityStateDidChange`, null + 0x38; two dumps). The window is destroyed first now (WebKit closes the page on `WM_DESTROY`), then the view released, as for tabs.
+- **Bookmarks bar**: with no bookmarks, the empty item list is hidden so the hint is centered on the bar.
+
 ## 0.9.44
 
 - **Mouse shortcuts for links** (`ui/mouse-page.js`): a script in a world of Prism's own (`prism-mouse`, added to every content-script payload, private windows too) in every frame. Trusted `auxclick` (middle button) and Ctrl/Shift `click` events on `a`/`area` links to http(s) that the page didn't `preventDefault()` are cancelled and sent to Prism (`BrowserWindow::pageMouseMessage`): new background tab, new foreground tab (Ctrl+Shift, Shift+middle), or new window (Shift; a private one from a private window). WebKit's C API doesn't say which mouse button or keys started a navigation, hence the script.

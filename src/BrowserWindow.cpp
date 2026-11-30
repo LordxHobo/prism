@@ -1162,8 +1162,11 @@ void BrowserWindow::destroySidebar()
     HWND hwnd = m_sidebarHwnd;
     m_sidebarHwnd = nullptr;
     m_sidebarPage = nullptr;
-    m_sidebarView.reset();
+    // The window first: WebKit's view closes its page on WM_DESTROY. Released
+    // first, the view would be gone while its window still gets messages
+    // (WM_WINDOWPOSCHANGED as it's hidden), which crashed Prism.
     DestroyWindow(hwnd);
+    m_sidebarView.reset();
     layout();
 }
 
@@ -1228,8 +1231,11 @@ void BrowserWindow::closeAssistant()
     HWND hwnd = m_assistantHwnd;
     m_assistantHwnd = nullptr;
     m_assistantPage = nullptr;
-    m_assistantView.reset();
+    // The window first: WebKit's view closes its page on WM_DESTROY. Released
+    // first, the view would be gone while its window still gets messages
+    // (WM_WINDOWPOSCHANGED as it's hidden), which crashed Prism.
     DestroyWindow(hwnd);
+    m_assistantView.reset();
     layout();
     pushState();
     focusContent();

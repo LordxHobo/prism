@@ -695,6 +695,7 @@ function renderBookmarksBar() {
   const list = state.bookmarks || [];
   const key = JSON.stringify(list);
   elements.bookmarksEmpty.hidden = list.length > 0;
+  elements.bookmarkItems.hidden = list.length === 0; // so the hint is centered on the whole bar
   if (key === bookmarksKey) return;
   bookmarksKey = key;
   const container = elements.bookmarkItems;

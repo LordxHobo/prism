@@ -847,8 +847,10 @@ void closeEngine(const std::string& why)
     navigation.base.version = 3;
     WKPageSetPageNavigationClient(engine->page, &navigation.base);
     WKPageClose(engine->page);
-    engine->view.reset();
+    // The window (and the view's window in it) before the view itself, or
+    // the view's window would get WM_DESTROY after the view is gone.
     DestroyWindow(engine->hwnd);
+    engine->view.reset();
 }
 
 std::string engineBaseURL()

@@ -537,14 +537,19 @@ button {
   overflow: hidden;
 }
 
+#bookmarkItems[hidden],
+#bookmarksEmpty[hidden] {
+  display: none;
+}
+
 #bookmarksEmpty {
   flex: 1;
   color: var(--text-dim);
   font-size: 12px;
+  text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding-left: 6px;
 }
 
 .bookmark {
