@@ -228,6 +228,7 @@ private:
     static void contextMenuDidCreateDownload(WKPageRef, WKDownloadRef, const void*);
     static void toolbarDecidePolicyForNavigationAction(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef, WKTypeRef, const void*);
     static void toolbarPrompt(WKPageRef, WKStringRef, WKStringRef, WKFrameRef, WKSecurityOriginRef, WKPageRunJavaScriptPromptResultListenerRef, const void*);
+    static void interfaceProcessDidTerminate(WKPageRef, uint32_t reason, const void*);
     static void assistantPrompt(WKPageRef, WKStringRef, WKStringRef, WKFrameRef, WKSecurityOriginRef, WKPageRunJavaScriptPromptResultListenerRef, const void*);
     static void assistantDecidePolicyForNavigationAction(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef, WKTypeRef, const void*);
     static void didCommitNavigation(WKPageRef, WKNavigationRef, WKTypeRef, const void*);
@@ -320,7 +321,9 @@ private:
     bool m_assistantReady { false };
     std::vector<std::string> m_assistantQueue; // messages for the panel before it has loaded
     std::vector<int> m_assistantChats;          // answers still coming
-    int m_wheelZoom { 0 };                      // Ctrl+wheel not yet a zoom step
+    int m_wheelZoom { 0 };
+    ULONGLONG m_interfaceRestartsSince { 0 }; // toolbar/sidebar/panel reloads after a crash
+    int m_interfaceRestarts { 0 };                      // Ctrl+wheel not yet a zoom step
     std::vector<TabGroup> m_groups;
     std::vector<TabGroup> m_pendingGroups;
     std::vector<int> m_pendingTabGroups;

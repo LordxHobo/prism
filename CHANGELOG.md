@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.47
+
+- **Interface pages after a crash**: the toolbar, the vertical tabs and the assistant panel had no `webProcessDidTerminate` handler, so when their web process went down with a crashing tab (or with the GPU process), they stayed black. `interfaceProcessDidTerminate` loads them again (`ready` then brings back their state). At most 6 times a minute per window, so a crash loop can't keep reloading them. Answers in progress in the assistant panel are cancelled.
+
 ## 0.9.46
 
 - **Page right-click menu** (`finishMenu` in `BrowserWindow.cpp`), built by Prism for web pages instead of passing WebKit's through:

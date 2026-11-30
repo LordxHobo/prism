@@ -1217,6 +1217,7 @@ void BrowserWindow::createToolbar()
     navigationClient.base.version = 3;
     navigationClient.base.clientInfo = this;
     navigationClient.decidePolicyForNavigationAction = toolbarDecidePolicyForNavigationAction;
+    navigationClient.webProcessDidTerminate = interfaceProcessDidTerminate;
     WKPageSetPageNavigationClient(m_toolbarPage, &navigationClient.base);
 
     engine::loadInternalPage(m_toolbarPage, L"toolbar");
@@ -1248,6 +1249,7 @@ void BrowserWindow::createSidebar()
     navigationClient.base.version = 3;
     navigationClient.base.clientInfo = this;
     navigationClient.decidePolicyForNavigationAction = toolbarDecidePolicyForNavigationAction;
+    navigationClient.webProcessDidTerminate = interfaceProcessDidTerminate;
     WKPageSetPageNavigationClient(m_sidebarPage, &navigationClient.base);
 
     engine::loadInternalPage(m_sidebarPage, L"toolbar", L"layout=sidebar");
@@ -1312,6 +1314,7 @@ void BrowserWindow::openAssistant()
     navigationClient.base.version = 3;
     navigationClient.base.clientInfo = this;
     navigationClient.decidePolicyForNavigationAction = assistantDecidePolicyForNavigationAction;
+    navigationClient.webProcessDidTerminate = interfaceProcessDidTerminate;
     WKPageSetPageNavigationClient(m_assistantPage, &navigationClient.base);
 
     engine::loadInternalPage(m_assistantPage, L"assistant");
@@ -3166,6 +3169,39 @@ void BrowserWindow::showLoadError(Tab* tab, const std::wstring& failingURL, cons
     tab->url = failingURL;
     engine::loadInternalPage(tab->page, L"error", query);
     tab->window->tabChanged(tab);
+}
+
+// The toolbar, the vertical tabs and the assistant panel are pages too. When
+// the process showing one of them goes (a crash, or the GPU process going
+// down and taking it along), load it again rather than leaving the window
+// without its controls. A few times a minute at most, so a page that always
+// crashes can't make Prism loop.
+void BrowserWindow::interfaceProcessDidTerminate(WKPageRef page, uint32_t reason, const void* clientInfo)
+{
+    if (reason == 2)
+        return; // closed on purpose
+    BrowserWindow* window = windowFromClientInfo(clientInfo);
+    ULONGLONG now = GetTickCount64();
+    if (now - window->m_interfaceRestartsSince > 60000) {
+        window->m_interfaceRestartsSince = now;
+        window->m_interfaceRestarts = 0;
+    }
+    if (++window->m_interfaceRestarts > 6)
+        return;
+    if (page == window->m_toolbarPage) {
+        window->m_toolbarReady = false;
+        engine::loadInternalPage(page, L"toolbar");
+    } else if (page == window->m_sidebarPage) {
+        window->m_sidebarReady = false;
+        engine::loadInternalPage(page, L"toolbar", L"layout=sidebar");
+    } else if (page == window->m_assistantPage) {
+        // Answers still coming belong to the conversation that's gone.
+        for (int chat : window->m_assistantChats)
+            assistant::cancel(chat);
+        window->m_assistantChats.clear();
+        window->m_assistantReady = false;
+        engine::loadInternalPage(page, L"assistant");
+    }
 }
 
 void BrowserWindow::webProcessDidTerminate(WKPageRef, uint32_t reason, const void* clientInfo)
