@@ -1072,6 +1072,7 @@ enum class NextLoad { Normal, Original, Force };
 struct PageState {
     int generation { 0 };
     std::string language; // what the page is in ("" = not known or same as yours)
+    std::string detected; // what the page is in, even when that's yours ("" = not known)
     std::string from, to;
     bool translating { false };  // asked to translate this document
     int pending { 0 };           // translations on their way
@@ -1150,6 +1151,7 @@ void decide(WKPageRef page, int generation, const json::Value& detected, const s
     state.next = NextLoad::Normal;
     if (next == NextLoad::Force && canTranslate(nextFrom, nextTo)) {
         state.language = nextFrom;
+        state.detected = nextFrom;
         state.from = nextFrom;
         state.to = nextTo;
         state.translating = true;
@@ -1157,6 +1159,7 @@ void decide(WKPageRef page, int generation, const json::Value& detected, const s
         reply(answerJSON("translate", nextFrom, nextTo));
         return;
     }
+    state.detected = language;
     if (language.empty() || normalizeLanguage(language) == normalizeLanguage(to) || !canTranslate(language, to)) {
         state.language.clear();
         refreshSoon();
@@ -1393,29 +1396,82 @@ void pageClosed(WKPageRef page)
     g_pages.erase(page);
 }
 
-std::wstring menuItem(WKPageRef page)
+// The languages "Translate to..." offers (Settings > Translation): the
+// language pages are translated to first, then the others chosen.
+std::vector<std::string> menuLanguages()
 {
-    auto found = g_pages.find(page);
-    if (found == g_pages.end() || found->second.language.empty() || mode() == "off")
-        return { };
-    const PageState& state = found->second;
-    if (state.translating)
-        return L"Show original";
-    std::string to = targetLanguage();
-    if (state.from == to || !canTranslate(state.from, to))
-        return { };
-    return L"Translate to " + languageName(to);
+    std::vector<std::string> list { targetLanguage() };
+    std::wstring saved = util::readSetting(L"TranslateMenuLanguages", L"");
+    std::string text = util::toUTF8(saved);
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t comma = text.find(',', start);
+        std::string code = text.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        if (!code.empty() && code != "-" && code.size() < 16 && std::find(list.begin(), list.end(), code) == list.end())
+            list.push_back(code);
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    if (saved.empty() && std::find(list.begin(), list.end(), "en") == list.end())
+        list.push_back("en");
+    return list;
 }
 
-void menuAction(WKPageRef page)
+std::string menuLanguagesJSON()
+{
+    std::string json = "[";
+    for (auto& code : menuLanguages())
+        json += std::string(json.size() > 1 ? "," : "") + json::quote(code);
+    return json + "]";
+}
+
+PageMenu pageMenu(WKPageRef page)
+{
+    PageMenu menu;
+    if (mode() == "off") {
+        menu.heading = L"Translation is off in Settings";
+        return menu;
+    }
+    auto found = g_pages.find(page);
+    if (found == g_pages.end() || found->second.detected.empty()) {
+        menu.heading = L"Prism couldn't tell this page's language";
+        return menu;
+    }
+    const PageState& state = found->second;
+    std::string from = state.translating && !state.from.empty() ? state.from : state.detected;
+    menu.translating = state.translating;
+    menu.heading = state.translating ? L"Translated from " + languageName(from) : L"This page is in " + languageName(from);
+    for (auto& code : menuLanguages()) {
+        if (code == from || !canTranslate(from, code))
+            continue;
+        menu.languages.push_back({ code, languageName(code), state.translating && code == state.to });
+    }
+    menu.enabled = true;
+    return menu;
+}
+
+void translatePageTo(WKPageRef page, const std::string& to)
 {
     auto found = g_pages.find(page);
-    if (found == g_pages.end() || found->second.language.empty())
+    if (found == g_pages.end() || found->second.detected.empty())
         return;
-    if (found->second.translating)
-        reloadPage(page, NextLoad::Original);
+    PageState& state = found->second;
+    std::string from = state.translating && !state.from.empty() ? state.from : state.detected;
+    if (!canTranslate(from, to))
+        return;
+    state.language = from;
+    if (state.translating)
+        reloadPage(page, NextLoad::Force, from, to); // from the original, not the translation
     else
-        startOnPage(page, found->second.from, targetLanguage());
+        startOnPage(page, from, to);
+}
+
+void showOriginal(WKPageRef page)
+{
+    auto found = g_pages.find(page);
+    if (found != g_pages.end() && found->second.translating)
+        reloadPage(page, NextLoad::Original);
 }
 
 bool showMenu(WKPageRef page, HWND owner, POINT point)
@@ -1579,7 +1635,8 @@ std::string settingsJSON()
         json += std::string(first ? "" : ",") + "{\"code\":" + json::quote(code) + ",\"name\":" + util::jsonString(languageName(code)) + "}";
         first = false;
     }
-    json += "],\"languages\":[";
+    json += "],\"menuLanguages\":" + menuLanguagesJSON();
+    json += ",\"languages\":[";
     first = true;
     uint64_t used = 0;
     for (auto& code : sources()) {
@@ -1639,6 +1696,9 @@ std::string handleCommand(const std::wstring& command, const std::wstring& argum
             BrowserWindow::refreshToolbars();
         } else if (key == "to" && !value.empty() && value.size() < 16) {
             util::writeSetting(L"TranslateTo", util::fromUTF8(value));
+        } else if (key == "menuLanguages" && value.size() < 1024) {
+            // Comma-separated codes; "-" for none besides the main one.
+            util::writeSetting(L"TranslateMenuLanguages", util::fromUTF8(value.empty() ? std::string("-") : value));
         }
     } else if (command == L"removeNeverSite") {
         g_prefs.neverSites.erase(arg);

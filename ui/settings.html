@@ -367,6 +367,12 @@
       </div>
 
       <div class="card">
+        <h2>Languages in the right-click menu</h2>
+        <p class="dim">Right-click a page and choose <b>Translate to…</b> to translate it into one of these. The language above is always there.</p>
+        <div id="translateMenuLanguages" class="menu-languages"></div>
+      </div>
+
+      <div class="card">
         <h2>Languages on this PC</h2>
         <p class="dim" id="translateUsed"></p>
         <p class="dim" id="translateProgress" hidden></p>
@@ -414,6 +420,13 @@
             <p class="dim">Where Ollama answers. Change it only if you run Ollama somewhere else.</p>
           </div>
           <div class="control"><input id="assistantEndpoint" type="url" spellcheck="false" placeholder="http://127.0.0.1:11434"></div>
+        </div>
+        <div class="row">
+          <div class="label">
+            <span class="title">Start Ollama with Prism</span>
+            <p class="dim" id="assistantStartHelp">If Ollama isn’t running when Prism starts, Prism starts it in the background, and stops it again when Prism closes. An Ollama you started yourself is left alone.</p>
+          </div>
+          <label class="switch"><input type="checkbox" id="assistantStartOllama"><span></span></label>
         </div>
         <div class="buttons"><button class="button secondary" id="assistantCheck">Check again</button></div>
       </div>

@@ -22,12 +22,35 @@
     <img class="logo" src="prism.svg" alt="">
     <div>
       <h1>What's new in Prism</h1>
-      <span class="version">Version 0.9.47</span>
+      <span class="version">Version 0.9.48</span>
     </div>
   </header>
 
   <div class="card">
-    <h2 style="margin-top:0">Fix</h2>
+    <h2 style="margin-top:0">The right-click menu, for real this time</h2>
+    <p>Prism's own right-click menu never showed: WebKit for Windows was missing the part that lets Prism change the menu, so you only saw Back, Reload and Inspect Element. That's fixed in this release's WebKit, and the menu now has:</p>
+    <ul>
+      <li><b>Translate to…</b> with a list of your languages, on any page Prism can tell the language of, even one already in your language. Choose the languages in <b>Settings › Translation</b>. When a page is translated, the same list has <b>Show original</b>.</li>
+      <li><b>Summarize page</b> on every page, which opens the assistant and summarizes it.</li>
+      <li>Your extensions' menu items, which couldn't show before either.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Developer tools</h2>
+    <ul>
+      <li>The developer tools (F12, Ctrl+Shift+I or <b>Inspect</b>) now open on the right of the page, like in other browsers.</li>
+      <li><b>Ctrl+Shift+C</b> starts picking an element in the page, and opens the tools if they aren't open.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Ollama starts with Prism</h2>
+    <p>If Ollama isn't running when Prism starts, Prism starts it in the background, and stops it again when Prism closes (even if Prism crashes). An Ollama you started yourself is left alone. You can turn this off in <b>Settings › Assistant</b>.</p>
+  </div>
+
+  <div class="card">
+    <h2>Fix</h2>
     <p>When a page crashed, it could take Prism's toolbar along and leave the top of the window black. Prism now puts the toolbar back by itself, and the vertical tabs and the assistant panel too.</p>
   </div>
 

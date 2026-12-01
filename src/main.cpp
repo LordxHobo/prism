@@ -13,6 +13,7 @@
 #include "Permissions.h"
 #include "Passwords.h"
 #include "Aci.h"
+#include "Assistant.h"
 #include "Translate.h"
 #include "Perf.h"
 #include "Privacy.h"
@@ -102,6 +103,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     perf::start(); // notes when Prism's main thread keeps pages waiting
     aci::initialize(); // reading views
     translate::initialize(); // translating pages (Bergamot, on this PC)
+    assistant::initialize(); // starts Ollama if it's set to start with Prism
         icons::setChangeListener([] { BrowserWindow::refreshToolbars(); });
     // Your own CSS for Prism's interface and for websites.
     usercss::initialize([] { BrowserWindow::applyInterfaceCSS(); });

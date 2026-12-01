@@ -58,6 +58,7 @@ constexpr wchar_t kWindowClass[] = L"PrismBrowserWindow";
 constexpr UINT WM_PRISM_CLOSE_TAB = WM_APP + 1;
 constexpr UINT_PTR kSessionTimer = 1;
 constexpr UINT_PTR kStatsTimer = 2;
+constexpr UINT_PTR kDevToolsTimer = 3; // docking the developer tools on the right once they're open
 // Must match --toolbar-height in ui/toolbar.css (normal and compact).
 constexpr int kToolbarCSSHeight = 76;
 constexpr int kCompactToolbarCSSHeight = 66;
@@ -108,11 +109,12 @@ struct PendingMenu {
     bool extensionItems { false };
     bool assistantItem { false };
     bool webPage { false };      // not one of Prism's own pages
-    std::wstring translateItem;  // "Translate to ...", "Show original" or ""
+    translate::PageMenu translate; // "Translate to..." 
 };
 
 // WebKit's own actions (WKContextMenuItemTypes.h), used for Prism's items
 // so WebKit does them.
+constexpr WKContextMenuItemTag kWKTagNoAction = 0;
 constexpr WKContextMenuItemTag kWKTagOpenLinkInNewWindow = 1;
 constexpr WKContextMenuItemTag kWKTagGoBack = 9;
 constexpr WKContextMenuItemTag kWKTagGoForward = 10;
@@ -130,7 +132,12 @@ constexpr WKContextMenuItemTag kLinkNewTabTag = kWKContextMenuItemBaseApplicatio
 constexpr WKContextMenuItemTag kLinkNewWindowTag = kWKContextMenuItemBaseApplicationTag + 50005;
 constexpr WKContextMenuItemTag kLinkPrivateTag = kWKContextMenuItemBaseApplicationTag + 50006;
 constexpr WKContextMenuItemTag kInspectTag = kWKContextMenuItemBaseApplicationTag + 50007;
+constexpr WKContextMenuItemTag kShowOriginalTag = kWKContextMenuItemBaseApplicationTag + 50008;
+constexpr WKContextMenuItemTag kTranslateSettingsTag = kWKContextMenuItemBaseApplicationTag + 50009;
+// "Translate to..." languages: kTranslateLanguageTag + their index.
+constexpr WKContextMenuItemTag kTranslateLanguageTag = kWKContextMenuItemBaseApplicationTag + 50100;
 std::string g_menuSelection;
+std::vector<std::string> g_menuLanguages;
 
 struct MenuTag {
     std::string extensionId;
@@ -183,6 +190,39 @@ void appendAction(WKMutableArrayRef items, WKContextMenuItemTag tag, const std::
     WKRelease(item);
 }
 
+// "Translate to..." with a submenu: the languages chosen in Settings that the
+// page can go to, Show original, and a way to choose the languages.
+void appendTranslateMenu(WKMutableArrayRef items, const translate::PageMenu& menu)
+{
+    g_menuLanguages.clear();
+    WKMutableArrayRef submenu = WKMutableArrayCreate();
+    auto add = [&](WKContextMenuItemRef item) {
+        WKArrayAppendItem(submenu, item);
+        WKRelease(item);
+    };
+    add(WKContextMenuItemCreateAsAction(kWKTagNoAction, stringUTF8(util::toUTF8(menu.heading)).get(), false));
+    if (menu.enabled) {
+        add(WKContextMenuItemSeparatorItem());
+        for (auto& language : menu.languages) {
+            if (g_menuLanguages.size() >= 60)
+                break;
+            WKContextMenuItemTag tag = kTranslateLanguageTag + static_cast<int>(g_menuLanguages.size());
+            g_menuLanguages.push_back(language.code);
+            add(WKContextMenuItemCreateAsCheckableAction(tag, stringUTF8(util::toUTF8(language.name)).get(), true, language.current));
+        }
+        if (menu.languages.empty())
+            add(WKContextMenuItemCreateAsAction(kWKTagNoAction, stringUTF8("No other languages chosen").get(), false));
+        if (menu.translating)
+            add(WKContextMenuItemCreateAsAction(kShowOriginalTag, stringUTF8("Show original").get(), true));
+    }
+    add(WKContextMenuItemSeparatorItem());
+    add(WKContextMenuItemCreateAsAction(kTranslateSettingsTag, stringUTF8("Choose languages…").get(), true));
+    WKContextMenuItemRef item = WKContextMenuItemCreateAsSubmenu(stringUTF8("Translate to…").get(), true, submenu);
+    WKArrayAppendItem(items, item);
+    WKRelease(item);
+    WKRelease(submenu);
+}
+
 void finishMenu(PendingMenu& pending)
 {
     WKMutableArrayRef items = WKMutableArrayCreate();
@@ -217,8 +257,7 @@ void finishMenu(PendingMenu& pending)
         separate();
         appendAction(items, kSavePageTag, L"Save page as…", WKPageGetSourceForFrame != nullptr);
         separate();
-        if (!pending.translateItem.empty())
-            appendAction(items, kTranslateTag, pending.translateItem);
+        appendTranslateMenu(items, pending.translate);
         if (pending.assistantItem)
             appendAction(items, kSummarizeTag, L"Summarize page");
         g_menuSelection.clear();
@@ -265,8 +304,10 @@ void finishMenu(PendingMenu& pending)
         separate();
         if (onPage)
             appendAction(items, kViewSourceTag, L"View page source\tCtrl+U", WKPageGetSourceForFrame != nullptr);
-        if (inspectProposed)
+        if (inspectProposed) {
             appendAction(items, kWKTagInspectElement, L"Inspect");
+            BrowserWindow::watchDevTools(pending.page);
+        }
         else if (WKPageGetInspector)
             appendAction(items, kInspectTag, L"Inspect\tF12");
     }
@@ -321,7 +362,7 @@ void getContextMenuAsync(WKPageRef page, WKArrayRef proposed, WKContextMenuListe
     pending->extensionItems = extensionItems;
     pending->assistantItem = assistantItem;
     if (webPage)
-        pending->translateItem = translate::menuItem(page);
+        pending->translate = translate::pageMenu(page);
     pending->listener = Ref<WKContextMenuListenerRef>::retain(listener);
     pending->proposed = Ref<WKArrayRef>::retain(proposed);
     pending->tabId = tab->id;
@@ -356,6 +397,18 @@ void contextMenuItemSelected(WKPageRef, WKContextMenuItemRef item, const void* c
     if (tag == kSummarizeTag) {
         if (Tab* tab = tabFromClientInfo(clientInfo))
             tab->window->summarizePage(tab, g_menuSelection);
+        return;
+    }
+    if (tag >= kTranslateLanguageTag && tag < kTranslateLanguageTag + static_cast<int>(g_menuLanguages.size())) {
+        if (Tab* tab = tabFromClientInfo(clientInfo)) {
+            translate::translatePageTo(tab->page, g_menuLanguages[tag - kTranslateLanguageTag]);
+            BrowserWindow::refreshToolbars();
+        }
+        return;
+    }
+    if (tag == kShowOriginalTag || tag == kTranslateSettingsTag) {
+        if (Tab* tab = tabFromClientInfo(clientInfo))
+            BrowserWindow::pageMenuCommand(tab, tag == kShowOriginalTag ? 7 : 8, { });
         return;
     }
     if (tag >= kTranslateTag && tag <= kInspectTag) {
@@ -796,6 +849,23 @@ LRESULT BrowserWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         if (wParam == kSessionTimer) {
             KillTimer(m_hwnd, kSessionTimer);
             saveSession();
+            return 0;
+        }
+        if (wParam == kDevToolsTimer) {
+            WKInspectorRef inspector = nullptr;
+            for (auto& tab : m_tabs) {
+                if (tab->page == m_devToolsPage)
+                    inspector = WKPageGetInspector(tab->page);
+            }
+            if (!inspector || ++m_devToolsTries > 50) {
+                KillTimer(m_hwnd, kDevToolsTimer);
+            } else if (WKInspectorIsVisible(inspector)) {
+                KillTimer(m_hwnd, kDevToolsTimer);
+                if (!m_devToolsDocked) {
+                    WKInspectorAttachRight(inspector);
+                    m_devToolsDocked = true;
+                }
+            }
             return 0;
         }
         if (wParam == kStatsTimer) {
@@ -3363,9 +3433,14 @@ void BrowserWindow::pageMenuCommand(Tab* tab, int which, const std::wstring& lin
 {
     BrowserWindow* window = tab->window;
     switch (which) {
-    case 0: // Translate to ... / Show original
-        translate::menuAction(tab->page);
+    case 0: // (was Translate)
+        return;
+    case 7: // Show original
+        translate::showOriginal(tab->page);
         window->pushState();
+        return;
+    case 8: // Choose languages
+        window->openInternalPage(L"settings", L"translation");
         return;
     case 1: // Save page as
     case 2: { // View page source
@@ -3500,13 +3575,47 @@ void BrowserWindow::zoom(double factor)
     pushState();
 }
 
-void BrowserWindow::showDevTools()
+// WebKit's own "Inspect Element" opens the tools without Prism; watch for
+// them for a few seconds after the menu so the first ones still go right.
+void BrowserWindow::watchDevTools(WKPageRef page)
+{
+    if (m_devToolsDocked || !WKInspectorAttachRight || !WKInspectorIsVisible || !WKPageGetInspector)
+        return;
+    for (auto* window : s_windows) {
+        for (auto& tab : window->m_tabs) {
+            if (tab->page == page) {
+                window->m_devToolsPage = page;
+                window->m_devToolsTries = 0;
+                SetTimer(window->m_hwnd, kDevToolsTimer, 100, nullptr);
+                return;
+            }
+        }
+    }
+}
+
+// The developer tools (Web Inspector), docked on the right of the page like
+// in other browsers. pickElement starts "select an element in the page"
+// (Ctrl+Shift+C), opening the tools if they aren't.
+void BrowserWindow::showDevTools(bool pickElement)
 {
     Tab* tab = activeTab();
     if (!tab || !WKPageGetInspector || !WKInspectorShow)
         return;
-    if (auto inspector = WKPageGetInspector(tab->page))
+    auto inspector = WKPageGetInspector(tab->page);
+    if (!inspector)
+        return;
+    bool wasVisible = WKInspectorIsVisible && WKInspectorIsVisible(inspector);
+    if (pickElement && WKInspectorToggleElementSelection)
+        WKInspectorToggleElementSelection(inspector);
+    else
         WKInspectorShow(inspector);
+    // The tools open a moment later; dock them then. WebKit remembers the
+    // side, so moving them elsewhere afterwards is up to the user.
+    if (!wasVisible && WKInspectorAttachRight && WKInspectorIsVisible) {
+        m_devToolsPage = tab->page;
+        m_devToolsTries = 0;
+        SetTimer(m_hwnd, kDevToolsTimer, 100, nullptr);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3660,6 +3769,10 @@ bool BrowserWindow::handleBrowserShortcut(const MSG& msg)
         case 'I':
             if (!shift) return false;
             showDevTools();
+            return true;
+        case 'C':
+            if (!shift) return false;
+            showDevTools(true);
             return true;
         }
         if (key >= '1' && key <= '9' && !m_tabs.empty() && settings::groupStyle() == L"vivaldi" && !settings::verticalTabs()) {

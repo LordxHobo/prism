@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <functional>
 #include <string>
+#include <vector>
 
 // Prism's translator: pages in another language are translated on this
 // computer with Bergamot, the engine of Firefox Translations. The page side
@@ -37,10 +38,22 @@ void pageClosed(WKPageRef page);
 // The button's menu at `point` (screen). True if Settings should open.
 bool showMenu(WKPageRef page, HWND owner, POINT point);
 
-// The page's right-click menu: "Translate to <language>" or "Show original",
-// or "" when there's nothing to offer; menuAction() does it.
-std::wstring menuItem(WKPageRef page);
-void menuAction(WKPageRef page);
+// "Translate to..." in the page's right-click menu: the languages chosen in
+// Settings > Translation that this page can go to.
+struct MenuLanguage {
+    std::string code;
+    std::wstring name;
+    bool current { false }; // the page is shown in it now
+};
+struct PageMenu {
+    bool enabled { false };
+    std::wstring heading;   // "This page is in German", or why it can't be translated
+    bool translating { false };
+    std::vector<MenuLanguage> languages;
+};
+PageMenu pageMenu(WKPageRef page);
+void translatePageTo(WKPageRef page, const std::string& to);
+void showOriginal(WKPageRef page);
 
 // prism://settings: translate.<command>.
 std::string handleCommand(const std::wstring& command, const std::wstring& argument);

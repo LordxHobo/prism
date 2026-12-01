@@ -1,0 +1,35 @@
+From c29ee19d2504b15bba5aeb03887ccfb5e86f239b Mon Sep 17 00:00:00 2001
+From: Prism <prism@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 17:07:11 +0100
+Subject: [PATCH] [Win] Build WKContextMenuListener so apps can change the
+ context menu
+
+WKPageSetPageContextMenuClient is available on Windows, but the listener
+it hands to getContextMenuFromProposedMenuAsync can't be answered:
+WKContextMenuListener.cpp is only in SourcesCocoa.txt, so
+WKContextMenuListenerUseContextMenuItems isn't in WebKit2.dll. Build it
+on Windows too.
+
+* Source/WebKit/PlatformWin.cmake:
+---
+ Source/WebKit/PlatformWin.cmake | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/Source/WebKit/PlatformWin.cmake b/Source/WebKit/PlatformWin.cmake
+index 6c2f03960..b4c55c0c2 100644
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -34,6 +34,10 @@ list(APPEND WebKit_SOURCES
+ 
+     UIProcess/API/C/win/WKView.cpp
+ 
++    # Built only for Cocoa in Sources*.txt, but the C context menu client
++    # can't answer without it (WKContextMenuListenerUseContextMenuItems).
++    UIProcess/API/C/WKContextMenuListener.cpp
++
+     UIProcess/Automation/win/WebAutomationSessionWin.cpp
+ 
+     UIProcess/DefaultUndoController.cpp
+-- 
+2.43.0
+

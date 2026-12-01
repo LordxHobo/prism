@@ -744,6 +744,26 @@ function showTranslate(data) {
     select.dataset.key = key;
   }
   select.value = data.to;
+  // The right-click menu's languages: a box per language Prism can
+  // translate into.
+  const chosen = new Set(data.menuLanguages || [data.to]);
+  const box = $('translateMenuLanguages');
+  box.textContent = '';
+  for (const target of targets) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = target.code;
+    input.checked = chosen.has(target.code) || target.code === data.to;
+    input.disabled = target.code === data.to;
+    input.addEventListener('change', () => {
+      const codes = [...box.querySelectorAll('input:checked')].map((i) => i.value).filter((c) => c !== data.to);
+      showTranslate(ask('translate.set', 'menuLanguages\n' + codes.join(',')));
+    });
+    label.appendChild(input);
+    label.appendChild(document.createTextNode(' ' + target.name));
+    box.appendChild(label);
+  }
   const catalog = $('translateCatalog');
   if (data.catalog === 'loading') catalog.textContent = 'Getting the list of languages from Mozilla…';
   else if (data.catalog === 'error') catalog.textContent = 'Couldn’t get the list of languages: ' + (data.error || 'no connection') + '.';
@@ -855,6 +875,16 @@ function showAssistant(data) {
   $('assistantEnabled').checked = !!data.enabled;
   $('assistantChat').checked = !!data.chat;
   $('assistantChat').disabled = !data.enabled;
+  $('assistantStartOllama').checked = !!data.startOllama;
+  $('assistantStartOllama').disabled = !data.enabled;
+  const started = {
+    1: 'Ollama was already running when Prism started, so Prism leaves it alone.',
+    2: 'Prism started Ollama this time and stops it when Prism closes.',
+    3: 'Prism couldn’t find Ollama on this computer. Install it from ollama.com/download.',
+    4: 'Prism found Ollama but couldn’t start it.',
+  }[data.ollamaState];
+  $('assistantStartHelp').textContent = 'If Ollama isn’t running when Prism starts, Prism starts it in the background, and stops it again when Prism closes. An Ollama you started yourself is left alone.'
+    + (started && data.startOllama ? ' ' + started : '');
   if (document.activeElement !== $('assistantEndpoint')) $('assistantEndpoint').value = data.endpoint;
   const pull = data.pull;
   const progress = $('assistantProgress');
@@ -884,6 +914,11 @@ function showAssistant(data) {
   showAssistantModels();
 }
 $('assistantEnabled').addEventListener('change', () => showAssistant(ask('assistant.set', 'enabled\n' + ($('assistantEnabled').checked ? '1' : '0'))));
+$('assistantStartOllama').addEventListener('change', () => {
+  showAssistant(ask('assistant.set', 'startOllama\n' + ($('assistantStartOllama').checked ? '1' : '0')));
+  // Starting takes a moment.
+  setTimeout(() => { showAssistant(ask('assistant.get')); showAssistantModels(ask('assistant.models')); }, 3000);
+});
 $('assistantChat').addEventListener('change', () => showAssistant(ask('assistant.set', 'chat\n' + ($('assistantChat').checked ? '1' : '0'))));
 $('assistantModel').addEventListener('change', () => showAssistant(ask('assistant.set', 'model\n' + $('assistantModel').value)));
 $('assistantEndpoint').addEventListener('change', () => {

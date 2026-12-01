@@ -13,6 +13,11 @@
 // anywhere else.
 namespace assistant {
 
+// At start: if the assistant is on and Ollama isn't running on this
+// computer, start it (hidden). Ollama started this way stops with Prism, as
+// its processes are in a job that closes when Prism does, crashes included.
+void initialize();
+
 // Settings (Settings > Assistant).
 bool enabled();     // "Summarize page" in the right-click menu, the panel
 bool chatEnabled(); // the toolbar button and the chat box

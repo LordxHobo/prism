@@ -115,6 +115,7 @@ public:
     // 6 inspect), and the source prism://source shows.
     static void pageMenuCommand(Tab*, int which, const std::wstring& linkURL);
     static std::string pageSourceJSON(int id);
+    static void watchDevTools(WKPageRef page);
     static size_t windowCount();
 
     HWND hwnd() const { return m_hwnd; }
@@ -200,7 +201,7 @@ private:
     void focusContent();
     void showMenu(int x, int y);
     void zoom(double factor);
-    void showDevTools();
+    void showDevTools(bool pickElement = false);
     void handleToolbarCommand(const std::wstring& command, const std::wstring& argument);
     void tabChanged(Tab*);
     void pushState();
@@ -322,6 +323,9 @@ private:
     std::vector<std::string> m_assistantQueue; // messages for the panel before it has loaded
     std::vector<int> m_assistantChats;          // answers still coming
     int m_wheelZoom { 0 };
+    WKPageRef m_devToolsPage { };  // developer tools waiting to be docked
+    int m_devToolsTries { 0 };
+    static inline bool m_devToolsDocked { false }; // once per run; WebKit remembers the side after
     ULONGLONG m_interfaceRestartsSince { 0 }; // toolbar/sidebar/panel reloads after a crash
     int m_interfaceRestarts { 0 };                      // Ctrl+wheel not yet a zoom step
     std::vector<TabGroup> m_groups;

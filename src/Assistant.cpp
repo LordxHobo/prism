@@ -216,6 +216,92 @@ std::string modelsJSON()
     return "{\"running\":true,\"error\":\"\",\"models\":" + list + "]}";
 }
 
+// ---- Starting Ollama -------------------------------------------------------------------
+
+std::atomic<int> g_ollamaState { 0 }; // 0 not tried, 1 already running, 2 started by Prism, 3 not found, 4 couldn't start
+HANDLE g_ollamaJob = nullptr;
+
+bool startsWithPrism()
+{
+    return util::readSetting(L"AssistantStartOllama", L"1") == L"1";
+}
+
+bool localEndpoint()
+{
+    std::wstring value = endpoint();
+    for (auto* host : { L"http://127.0.0.1", L"http://localhost", L"http://[::1]" }) {
+        size_t length = wcslen(host);
+        if (value.compare(0, length, host) == 0 && (value.size() == length || value[length] == L':' || value[length] == L'/'))
+            return true;
+    }
+    return false;
+}
+
+bool ollamaAnswers()
+{
+    std::string body, error;
+    int status = 0;
+    return requestOllama(L"GET", L"/api/version", { }, nullptr, &body, &status, error, 2000) && status == 200;
+}
+
+// Where Ollama's installer puts it, or on PATH.
+std::wstring findOllama()
+{
+    wchar_t buffer[MAX_PATH] = { };
+    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);
+    if (length && length < MAX_PATH) {
+        std::wstring path = std::wstring(buffer) + L"\\Programs\\Ollama\\ollama.exe";
+        if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return path;
+    }
+    if (SearchPathW(nullptr, L"ollama.exe", nullptr, MAX_PATH, buffer, nullptr))
+        return buffer;
+    return { };
+}
+
+void startOllama()
+{
+    if (!enabled() || !startsWithPrism() || !localEndpoint())
+        return;
+    if (ollamaAnswers()) {
+        g_ollamaState = 1; // the user's own Ollama (its tray app, a service, ...): left alone
+        return;
+    }
+    std::wstring exe = findOllama();
+    if (exe.empty()) {
+        g_ollamaState = 3;
+        return;
+    }
+    // Everything Ollama starts (its model runners too) is in the job, and
+    // the job ends when Prism's last handle to it closes.
+    g_ollamaJob = CreateJobObjectW(nullptr, nullptr);
+    if (g_ollamaJob) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = { };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(g_ollamaJob, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    }
+    std::wstring command = L"\"" + exe + L"\" serve";
+    // The address in Settings, when it isn't Ollama's usual one.
+    std::wstring host = endpoint().substr(7);
+    if (host != L"127.0.0.1:11434" && host != L"localhost:11434")
+        SetEnvironmentVariableW(L"OLLAMA_HOST", host.c_str());
+    STARTUPINFOW startup = { sizeof(startup) };
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION process = { };
+    std::wstring folder = exe.substr(0, exe.find_last_of(L'\\'));
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, folder.c_str(), &startup, &process)) {
+        g_ollamaState = 4;
+        return;
+    }
+    if (g_ollamaJob)
+        AssignProcessToJobObject(g_ollamaJob, process.hProcess);
+    ResumeThread(process.hThread);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    g_ollamaState = 2;
+}
+
 std::string suggestionsJSON()
 {
     std::string json = "[";
@@ -227,6 +313,11 @@ std::string suggestionsJSON()
 }
 
 } // namespace
+
+void initialize()
+{
+    std::thread(startOllama).detach();
+}
 
 bool enabled()
 {
@@ -319,6 +410,7 @@ std::string handleCommand(const std::wstring& command, const std::wstring& argum
     std::string arg = util::toUTF8(argument);
     if (command == L"get") {
         return "{\"enabled\":" + std::string(enabled() ? "true" : "false") + ",\"chat\":" + (chatEnabled() ? "true" : "false")
+            + ",\"startOllama\":" + (startsWithPrism() ? "true" : "false") + ",\"ollamaState\":" + std::to_string(g_ollamaState.load())
             + ",\"endpoint\":" + json::quote(util::toUTF8(endpoint())) + ",\"model\":" + json::quote(model())
             + ",\"suggestions\":" + suggestionsJSON() + ",\"pull\":" + pullJSON() + "}";
     }
@@ -338,6 +430,11 @@ std::string handleCommand(const std::wstring& command, const std::wstring& argum
             util::writeSetting(L"AssistantEnabled", util::fromUTF8(value));
         else if (key == "chat" && (value == "0" || value == "1"))
             util::writeSetting(L"AssistantChat", util::fromUTF8(value));
+        else if (key == "startOllama" && (value == "0" || value == "1")) {
+            util::writeSetting(L"AssistantStartOllama", util::fromUTF8(value));
+            if (value == "1" && g_ollamaState != 2)
+                std::thread(startOllama).detach();
+        }
         else if (key == "model" && value.size() < 200)
             util::writeSetting(L"AssistantModel", util::fromUTF8(value));
         else if (key == "endpoint" && value.size() < 300 && (value.rfind("http://", 0) == 0 || value.rfind("https://", 0) == 0))

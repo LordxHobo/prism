@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.48
+
+- **WebKit 0007**: build `WKContextMenuListener.cpp` on Windows (it was only in `SourcesCocoa.txt`). Without `WKContextMenuListenerUseContextMenuItems`, Prism never registered its context menu client, so WebKit's default menu showed and Prism's items never did: the 0.9.46 menu, Summarize page and extension menu items included.
+- **WebKit 0008**: `WKInspectorAttachRight` in the C API.
+- **Translate to…** submenu (`appendTranslateMenu`, `translate::pageMenu`/`translatePageTo`/`showOriginal`). The page's detected language is now kept even when it's the user's own (`PageState::detected`), so any page can be translated to another language. A translated page is reloaded and translated again from the original. The languages come from `TranslateMenuLanguages` (Settings › Translation › Languages in the right-click menu), with the main target always first.
+- **Developer tools** dock on the right: the first time per run they're shown (`showDevTools`, or WebKit's own Inspect Element via `watchDevTools`), Prism waits for them to be visible and calls `WKInspectorAttachRight`. WebKit keeps the side after that. **Ctrl+Shift+C** calls `WKInspectorToggleElementSelection`.
+- **Starting Ollama** (`assistant::initialize`, `AssistantStartOllama`, on by default): at start, when the assistant is on and its address is on this computer, Prism checks `/api/version`. If Ollama doesn't answer, Prism runs `ollama.exe serve` (from `%LOCALAPPDATA%\Programs\Ollama` or `PATH`, hidden). The process goes in a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so it and its model runners stop when Prism exits, crash included. An Ollama that was already running isn't touched.
+
 ## 0.9.47
 
 - **Interface pages after a crash**: the toolbar, the vertical tabs and the assistant panel had no `webProcessDidTerminate` handler, so when their web process went down with a crashing tab (or with the GPU process), they stayed black. `interfaceProcessDidTerminate` loads them again (`ready` then brings back their state). At most 6 times a minute per window, so a crash loop can't keep reloading them. Answers in progress in the assistant panel are cancelled.

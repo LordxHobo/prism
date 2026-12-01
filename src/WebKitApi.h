@@ -611,6 +611,10 @@ typedef void (*WKPageGetSourceForFrameFunction)(WKStringRef, WKErrorRef, void*);
     X(WKPageSetCustomBackingScaleFactor, void, (WKPageRef, double)) \
     X(WKPageGetInspector, WKInspectorRef, (WKPageRef)) \
     X(WKInspectorShow, void, (WKInspectorRef)) \
+    X(WKInspectorIsVisible, bool, (WKInspectorRef)) \
+    X(WKInspectorToggleElementSelection, void, (WKInspectorRef)) \
+    X(WKInspectorIsElementSelectionActive, bool, (WKInspectorRef)) \
+    X(WKInspectorAttachRight, void, (WKInspectorRef)) /* Prism's WebKit patch 0008 */ \
     X(WKPageFindString, void, (WKPageRef, WKStringRef, WKFindOptions, unsigned)) \
     X(WKPageHideFindUI, void, (WKPageRef)) \
     X(WKPageSetPageFindClient, void, (WKPageRef, const WKPageFindClientBase*)) \
