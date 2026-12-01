@@ -323,6 +323,7 @@ private:
     std::vector<std::string> m_assistantQueue; // messages for the panel before it has loaded
     std::vector<int> m_assistantChats;          // answers still coming
     int m_wheelZoom { 0 };
+    int m_lastToolbarHeight { 0 };  // device pixels, to notice the toolbar growing or shrinking
     WKPageRef m_devToolsPage { };  // developer tools waiting to be docked
     int m_devToolsTries { 0 };
     static inline bool m_devToolsDocked { false }; // once per run; WebKit remembers the side after

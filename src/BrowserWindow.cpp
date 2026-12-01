@@ -58,6 +58,7 @@ constexpr wchar_t kWindowClass[] = L"PrismBrowserWindow";
 constexpr UINT WM_PRISM_CLOSE_TAB = WM_APP + 1;
 constexpr UINT_PTR kSessionTimer = 1;
 constexpr UINT_PTR kStatsTimer = 2;
+constexpr UINT_PTR kToolbarRedrawTimer = 4; // see layout()
 constexpr UINT_PTR kDevToolsTimer = 3; // docking the developer tools on the right once they're open
 // Must match --toolbar-height in ui/toolbar.css (normal and compact).
 constexpr int kToolbarCSSHeight = 76;
@@ -178,7 +179,8 @@ void appendMenuNodes(WKMutableArrayRef array, const std::vector<extensions::Menu
         }
         if (item) {
             WKArrayAppendItem(array, item);
-            WKRelease(item);
+            if (node.type != "separator")
+                WKRelease(item); // the separator is WebKit's one shared item, not ours to release
         }
     }
 }
@@ -200,9 +202,11 @@ void appendTranslateMenu(WKMutableArrayRef items, const translate::PageMenu& men
         WKArrayAppendItem(submenu, item);
         WKRelease(item);
     };
+    // WebKit's separator is one shared item that isn't ours to release.
+    auto addSeparator = [&] { WKArrayAppendItem(submenu, WKContextMenuItemSeparatorItem()); };
     add(WKContextMenuItemCreateAsAction(kWKTagNoAction, stringUTF8(util::toUTF8(menu.heading)).get(), false));
     if (menu.enabled) {
-        add(WKContextMenuItemSeparatorItem());
+        addSeparator();
         for (auto& language : menu.languages) {
             if (g_menuLanguages.size() >= 60)
                 break;
@@ -215,7 +219,7 @@ void appendTranslateMenu(WKMutableArrayRef items, const translate::PageMenu& men
         if (menu.translating)
             add(WKContextMenuItemCreateAsAction(kShowOriginalTag, stringUTF8("Show original").get(), true));
     }
-    add(WKContextMenuItemSeparatorItem());
+    addSeparator();
     add(WKContextMenuItemCreateAsAction(kTranslateSettingsTag, stringUTF8("Choose languages…").get(), true));
     WKContextMenuItemRef item = WKContextMenuItemCreateAsSubmenu(stringUTF8("Translate to…").get(), true, submenu);
     WKArrayAppendItem(items, item);
@@ -233,9 +237,10 @@ void finishMenu(PendingMenu& pending)
         auto last = static_cast<WKContextMenuItemRef>(WKArrayGetItemAtIndex(items, size - 1));
         if (WKContextMenuItemGetType(last) == kWKContextMenuItemTypeSeparator)
             return;
-        WKContextMenuItemRef separator = WKContextMenuItemSeparatorItem();
-        WKArrayAppendItem(items, separator);
-        WKRelease(separator);
+        // WebKit's one shared separator item: not ours to release. (Releasing
+        // it on every menu freed it after a few right-clicks, which crashed
+        // Prism and blanked menu items.)
+        WKArrayAppendItem(items, WKContextMenuItemSeparatorItem());
     };
     const extensions::MenuContext& context = pending.context;
     bool selection = !context.selectionText.empty() && !context.editable;
@@ -851,6 +856,19 @@ LRESULT BrowserWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
             saveSession();
             return 0;
         }
+        if (wParam == kToolbarRedrawTimer) {
+            KillTimer(m_hwnd, kToolbarRedrawTimer);
+            if (m_toolbarHwnd && IsWindowVisible(m_toolbarHwnd)) {
+                RECT rect;
+                GetWindowRect(m_toolbarHwnd, &rect);
+                int width = rect.right - rect.left, height = rect.bottom - rect.top;
+                if (width > 1 && height > 1) {
+                    MoveWindow(m_toolbarHwnd, 0, 0, width, height - 1, FALSE);
+                    MoveWindow(m_toolbarHwnd, 0, 0, width, height, TRUE);
+                }
+            }
+            return 0;
+        }
         if (wParam == kDevToolsTimer) {
             WKInspectorRef inspector = nullptr;
             for (auto& tab : m_tabs) {
@@ -1115,6 +1133,14 @@ void BrowserWindow::layout()
 
     if (m_toolbarHwnd && !fullScreen)
         MoveWindow(m_toolbarHwnd, 0, 0, width, toolbar, TRUE);
+    // When a row appears or goes away (the restore bar, find bar, ...), the
+    // toolbar view sometimes kept showing its old picture until the window
+    // was resized. Resize it once more a moment later so it draws again.
+    if (m_toolbarHwnd && !fullScreen && toolbar != m_lastToolbarHeight) {
+        if (m_lastToolbarHeight)
+            SetTimer(m_hwnd, kToolbarRedrawTimer, 120, nullptr);
+        m_lastToolbarHeight = toolbar;
+    }
     if (m_sidebarHwnd && !fullScreen)
         MoveWindow(m_sidebarHwnd, 0, toolbar, side, std::max(0, height - toolbar), TRUE);
     if (m_assistantHwnd && !fullScreen)

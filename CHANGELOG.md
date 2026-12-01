@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.49
+
+- **Crash after several right-clicks** (three dumps, all in `WebContextMenuItem::create` under `WKContextMenuItemCreateAsSubmenu`): `WKContextMenuItemSeparatorItem()` returns WebKit's single shared separator without a reference, and Prism released it after adding it to a menu. Each menu with separators dropped a reference until the shared item was freed. Later menus then used freed memory: blank items and doubled dividers first, then the crash. The separator is no longer released (page menu, Translate to… submenu, extension menus).
+- **Toolbar redraw**: when the toolbar view changes height (restore bar, find bar, permission prompts, …), Prism resizes it once more 120 ms later (`kToolbarRedrawTimer`). The view sometimes kept its old picture until the window was resized.
+
 ## 0.9.48
 
 - **WebKit 0007**: build `WKContextMenuListener.cpp` on Windows (it was only in `SourcesCocoa.txt`). Without `WKContextMenuListenerUseContextMenuItems`, Prism never registered its context menu client, so WebKit's default menu showed and Prism's items never did: the 0.9.46 menu, Summarize page and extension menu items included.
