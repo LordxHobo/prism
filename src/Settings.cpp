@@ -212,6 +212,11 @@ std::wstring videoQualityLimit()
     return value == L"1440" || value == L"2160" || value == L"max" ? value : L"1080";
 }
 
+bool smoothScrolling()
+{
+    return util::readSetting(L"SmoothScrolling", L"1") == L"1";
+}
+
 bool videoCompositor()
 {
     return util::readSetting(L"VideoCompositor", L"1") == L"1";
@@ -321,6 +326,7 @@ std::string toJSON()
     json += ",\"videoQualityLimit\":" + util::jsonString(videoQualityLimit());
     json += ",\"videoDecoder\":" + util::jsonString(videoDecoder());
     json += ",\"videoCompositor\":" + jsonBool(videoCompositor());
+    json += ",\"smoothScrolling\":" + jsonBool(smoothScrolling());
     json += ",\"tabLayout\":" + util::jsonString(verticalTabs() ? L"vertical" : L"horizontal");
     json += ",\"groupStyle\":" + util::jsonString(groupStyle());
     json += ",\"palette\":" + util::jsonString(palette());
@@ -410,6 +416,11 @@ bool set(const std::wstring& key, const std::wstring& value)
         if (!isOneOf(value, { L"0", L"1" }))
             return false;
         util::writeSetting(L"CompatibleDrawing", value);
+    } else if (key == L"smoothScrolling") {
+        if (!isOneOf(value, { L"0", L"1" }))
+            return false;
+        util::writeSetting(L"SmoothScrolling", value);
+        engine::applySmoothScrolling();
     } else if (key == L"videoCompositor") {
         if (!isOneOf(value, { L"0", L"1" }))
             return false;

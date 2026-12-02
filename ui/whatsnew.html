@@ -22,12 +22,20 @@
     <img class="logo" src="prism.svg" alt="">
     <div>
       <h1>What's new in Prism</h1>
-      <span class="version">Version 0.9.49</span>
+      <span class="version">Version 0.9.50</span>
     </div>
   </header>
 
   <div class="card">
-    <h2 style="margin-top:0">Fixes</h2>
+    <h2 style="margin-top:0">Smoother scrolling and animations</h2>
+    <ul>
+      <li>Pages now draw in step with your screen, at its own refresh rate (60, 120, 144 Hz and up). Before, Prism drew about 32 times a second because of how Windows timers work by default, which made scrolling and animations look choppy.</li>
+      <li>New <b>Smooth scrolling</b> setting (on by default, in <b>Settings › General</b>): the mouse wheel and arrow keys glide the page instead of jumping a few lines at a time.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Fixes</h2>
     <ul>
       <li>Right-clicking a lot no longer crashes Prism, and the right-click menu no longer shows empty items or doubled dividers. Both came from Prism handing back a piece of the menu that WebKit shares and still needed.</li>
       <li>When a bar appears under the address bar (like "Prism didn't close properly"), the toolbar now redraws straight away instead of showing a gap until the window is resized.</li>

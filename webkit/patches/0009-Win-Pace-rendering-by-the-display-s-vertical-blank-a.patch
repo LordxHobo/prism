@@ -1,0 +1,292 @@
+From 6699f4fbbc7c14ed7bf7468d1a7735d348be8828 Mon Sep 17 00:00:00 2001
+From: Prism <prism@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 07:08:54 +0100
+Subject: [PATCH] [Win] Pace rendering by the display's vertical blank; ask for
+ 1 ms timer ticks
+
+DisplayRefreshMonitorWin fired from a 16 ms repeating RunLoop timer. With
+Windows' default 15.6 ms timer resolution that timer fires every 31 ms, so
+requestAnimationFrame, scrolling and animations ran at about 32 frames a
+second, and never above 60 on faster displays.
+
+Wait for the vertical blank of the display (IDXGIOutput::WaitForVBlank) on
+a thread of its own and hand each frame to the main thread, at the
+display's own refresh rate. Frames are dropped, not queued, while the main
+thread is busy. Also call timeBeginPeriod(1) in the web and GPU processes
+so other short RunLoop timers fire on time.
+
+* Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp:
+* Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.h:
+* Source/WebKit/GPUProcess/win/GPUProcessMainWin.cpp:
+* Source/WebKit/WebProcess/win/WebProcessMainWin.cpp:
+---
+ .../graphics/win/DisplayRefreshMonitorWin.cpp | 122 ++++++++++++++++--
+ .../graphics/win/DisplayRefreshMonitorWin.h   |  28 +++-
+ .../GPUProcess/win/GPUProcessMainWin.cpp      |  10 ++
+ .../WebProcess/win/WebProcessMainWin.cpp      |  10 ++
+ 4 files changed, 156 insertions(+), 14 deletions(-)
+
+diff --git a/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp b/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp
+index c85a6d966..6a3d1f0de 100644
+--- a/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp
++++ b/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp
+@@ -26,6 +26,13 @@
+ #include "config.h"
+ #include "DisplayRefreshMonitorWin.h"
+ 
++#include <windows.h>
++#include <dxgi.h>
++#include <wtf/MonotonicTime.h>
++#include <wtf/RunLoop.h>
++
++#pragma comment(lib, "dxgi.lib")
++
+ namespace WebCore {
+ 
+ constexpr FramesPerSecond DefaultFramesPerSecond = 60;
+@@ -37,28 +44,127 @@ RefPtr<DisplayRefreshMonitorWin> DisplayRefreshMonitorWin::create(PlatformDispla
+ 
+ DisplayRefreshMonitorWin::DisplayRefreshMonitorWin(PlatformDisplayID displayID)
+     : DisplayRefreshMonitor(displayID)
+-    , m_timer(RunLoop::mainSingleton(), "DisplayRefreshMonitorWin::Timer"_s, this, &DisplayRefreshMonitorWin::displayLinkCallbackFired)
+     , m_currentUpdate({ 0, DefaultFramesPerSecond })
+ {
+ }
+ 
+-void DisplayRefreshMonitorWin::displayLinkCallbackFired()
++DisplayRefreshMonitorWin::~DisplayRefreshMonitorWin()
+ {
+-    displayLinkFired(m_currentUpdate);
+-    m_currentUpdate = m_currentUpdate.nextUpdate();
++    {
++        Locker locker { m_threadLock };
++        m_exiting = true;
++        m_threadCondition.notifyAll();
++    }
++    if (m_thread)
++        m_thread->waitForCompletion();
+ }
+ 
+ bool DisplayRefreshMonitorWin::startNotificationMechanism()
+ {
+-    if (!m_timer.isActive())
+-        m_timer.startRepeating(16_ms);
+-
++    Locker locker { m_threadLock };
++    m_wanted = true;
++    if (!m_thread) {
++        // The thread uses this monitor only while it exists: the destructor
++        // stops the thread and waits for it.
++        m_thread = Thread::create("DisplayRefreshMonitorWin"_s, [this] {
++            vblankLoop();
++        }, ThreadType::Graphics, Thread::QOS::UserInteractive);
++    }
++    m_threadCondition.notifyAll();
+     return true;
+ }
+ 
+ void DisplayRefreshMonitorWin::stopNotificationMechanism()
+ {
+-    m_timer.stop();
++    Locker locker { m_threadLock };
++    m_wanted = false;
++}
++
++static FramesPerSecond refreshRateOf(IDXGIOutput* output)
++{
++    DXGI_OUTPUT_DESC description { };
++    if (!output || FAILED(output->GetDesc(&description)))
++        return DefaultFramesPerSecond;
++    DEVMODEW mode { };
++    mode.dmSize = sizeof(mode);
++    if (!EnumDisplaySettingsW(description.DeviceName, ENUM_CURRENT_SETTINGS, &mode) || mode.dmDisplayFrequency < 24 || mode.dmDisplayFrequency > 500)
++        return DefaultFramesPerSecond;
++    return mode.dmDisplayFrequency;
++}
++
++void DisplayRefreshMonitorWin::vblankLoop()
++{
++    // The primary display's output. (A window on another display still
++    // gets frames at this one's pace, which is far better than a timer.)
++    IDXGIFactory1* factory = nullptr;
++    IDXGIAdapter1* adapter = nullptr;
++    IDXGIOutput* output = nullptr;
++    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))
++        && SUCCEEDED(factory->EnumAdapters1(0, &adapter)))
++        adapter->EnumOutputs(0, &output);
++    m_framesPerSecond = refreshRateOf(output);
++    MonotonicTime lastRateCheck = MonotonicTime::now();
++
++    for (;;) {
++        {
++            Locker locker { m_threadLock };
++            while (!m_wanted && !m_exiting)
++                m_threadCondition.wait(m_threadLock);
++            if (m_exiting)
++                break;
++        }
++
++        MonotonicTime before = MonotonicTime::now();
++        Seconds frame = 1_s / static_cast<double>(m_framesPerSecond.load());
++        if (!output || FAILED(output->WaitForVBlank()))
++            sleep(frame);
++        // WaitForVBlank can return at once (display asleep, remote
++        // desktop); never go faster than the display.
++        Seconds elapsed = MonotonicTime::now() - before;
++        if (elapsed < frame * 0.5)
++            sleep(frame - elapsed);
++
++        if (MonotonicTime::now() - lastRateCheck > 5_s) {
++            m_framesPerSecond = refreshRateOf(output);
++            lastRateCheck = MonotonicTime::now();
++        }
++
++        // One callback waiting on the main thread at a time: when the page
++        // is busy, frames are dropped rather than queued up.
++        {
++            Locker locker { m_threadLock };
++            if (m_exiting)
++                break;
++        }
++        if (m_fireQueued.exchange(true))
++            continue;
++        RunLoop::mainSingleton().dispatch([weakThis = ThreadSafeWeakPtr { *this }] {
++            if (RefPtr protectedThis = weakThis.get())
++                protectedThis->vblankFired();
++        });
++    }
++
++    if (output)
++        output->Release();
++    if (adapter)
++        adapter->Release();
++    if (factory)
++        factory->Release();
++}
++
++void DisplayRefreshMonitorWin::vblankFired()
++{
++    m_fireQueued = false;
++    {
++        Locker locker { m_threadLock };
++        if (!m_wanted)
++            return;
++    }
++    FramesPerSecond rate = m_framesPerSecond.load();
++    if (m_currentUpdate.updatesPerSecond != rate)
++        m_currentUpdate = { 0, rate };
++    displayLinkFired(m_currentUpdate);
++    m_currentUpdate = m_currentUpdate.nextUpdate();
+ }
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.h b/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.h
+index 356c84d96..4e91fe12e 100644
+--- a/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.h
++++ b/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.h
+@@ -26,24 +26,40 @@
+ #pragma once
+ 
+ #include "DisplayRefreshMonitor.h"
+-#include <wtf/CanMakeWeakPtr.h>
+-#include <wtf/RunLoop.h>
++#include <atomic>
++#include <wtf/Condition.h>
++#include <wtf/Lock.h>
++#include <wtf/Threading.h>
+ 
+ namespace WebCore {
+ 
+-class DisplayRefreshMonitorWin : public DisplayRefreshMonitor, public CanMakeWeakPtr<DisplayRefreshMonitorWin> {
++// Paced by the display's vertical blank (IDXGIOutput::WaitForVBlank on a
++// thread of its own), at the display's own rate (60, 120, 144 Hz, ...).
++// A RunLoop timer of 16 ms, as before, fires on Windows' 15.6 ms timer
++// ticks, so every other frame was missed: about 32 frames a second.
++class DisplayRefreshMonitorWin : public DisplayRefreshMonitor {
+ public:
+     static RefPtr<DisplayRefreshMonitorWin> create(PlatformDisplayID);
++    ~DisplayRefreshMonitorWin();
++
++    std::optional<FramesPerSecond> displayNominalFramesPerSecond() final { return m_framesPerSecond.load(); }
+ 
+ private:
+     explicit DisplayRefreshMonitorWin(PlatformDisplayID);
+ 
+     bool startNotificationMechanism() final;
+     void stopNotificationMechanism() final;
+-    
+-    void displayLinkCallbackFired();
+ 
+-    RunLoop::Timer m_timer;
++    void vblankLoop();
++    void vblankFired();
++
++    RefPtr<Thread> m_thread;
++    Lock m_threadLock;
++    Condition m_threadCondition;
++    bool m_wanted WTF_GUARDED_BY_LOCK(m_threadLock) { false };
++    bool m_exiting WTF_GUARDED_BY_LOCK(m_threadLock) { false };
++    std::atomic<bool> m_fireQueued { false };
++    std::atomic<FramesPerSecond> m_framesPerSecond { 60 };
+     DisplayUpdate m_currentUpdate;
+ };
+ 
+diff --git a/Source/WebKit/GPUProcess/win/GPUProcessMainWin.cpp b/Source/WebKit/GPUProcess/win/GPUProcessMainWin.cpp
+index 794fd3e39..013c1dde1 100644
+--- a/Source/WebKit/GPUProcess/win/GPUProcessMainWin.cpp
++++ b/Source/WebKit/GPUProcess/win/GPUProcessMainWin.cpp
+@@ -39,6 +39,11 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ #endif
+ 
++#include <windows.h>
++#include <mmsystem.h>
++
++#pragma comment(lib, "winmm.lib")
++
+ namespace WebKit {
+ 
+ class GPUProcessMainWin final: public AuxiliaryProcessMainBase<GPUProcess> {
+@@ -54,6 +59,11 @@ public:
+ 
+ int GPUProcessMain(int argc, char** argv)
+ {
++    // Windows' timers tick every 15.6 ms by default, so a 16 ms RunLoop
++    // timer (rendering updates, animations, video frames) fires every
++    // 31 ms. Ask for 1 ms ticks while this process runs.
++    ::timeBeginPeriod(1);
++
+     // for DirectX
+     HRESULT hr = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+     RELEASE_ASSERT(SUCCEEDED(hr));
+diff --git a/Source/WebKit/WebProcess/win/WebProcessMainWin.cpp b/Source/WebKit/WebProcess/win/WebProcessMainWin.cpp
+index e6d85afea..44753878b 100644
+--- a/Source/WebKit/WebProcess/win/WebProcessMainWin.cpp
++++ b/Source/WebKit/WebProcess/win/WebProcessMainWin.cpp
+@@ -37,6 +37,11 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ #endif
+ 
++#include <windows.h>
++#include <mmsystem.h>
++
++#pragma comment(lib, "winmm.lib")
++
+ namespace WebKit {
+ using namespace WebCore;
+ 
+@@ -54,6 +59,11 @@ public:
+ 
+ int WebProcessMain(int argc, char** argv)
+ {
++    // Windows' timers tick every 15.6 ms by default, so a 16 ms RunLoop
++    // timer (rendering updates, animations, video frames) fires every
++    // 31 ms. Ask for 1 ms ticks while this process runs.
++    ::timeBeginPeriod(1);
++
+     // WebProcess uses DirectX
+     HRESULT hr = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+     RELEASE_ASSERT(SUCCEEDED(hr));
+-- 
+2.43.0
+

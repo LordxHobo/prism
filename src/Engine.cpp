@@ -57,7 +57,18 @@ static Ref<WKPreferencesRef> createPreferences()
     // that tells Prism (WKViewSetFullScreenClient).
     if (WKPreferencesSetFullScreenEnabled && WKViewSetFullScreenClient)
         WKPreferencesSetFullScreenEnabled(preferences.get(), true);
+    // Smooth scrolling (Settings > General): the wheel and keys glide instead
+    // of jumping. WebKit has it on for Mac and Linux only by default.
+    if (WKPreferencesSetBoolValueForKeyForTesting)
+        WKPreferencesSetBoolValueForKeyForTesting(preferences.get(), settings::smoothScrolling(), stringUTF8("ScrollAnimatorEnabled").get());
     return preferences;
+}
+
+void applySmoothScrolling()
+{
+    // Pages pick up the change straight away.
+    if (s_preferences && WKPreferencesSetBoolValueForKeyForTesting)
+        WKPreferencesSetBoolValueForKeyForTesting(s_preferences.get(), settings::smoothScrolling(), stringUTF8("ScrollAnimatorEnabled").get());
 }
 static Ref<WKUserContentControllerRef> s_userContent;
 static bool s_proxyEnabled = false;

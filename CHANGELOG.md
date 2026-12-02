@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.50
+
+- **WebKit 0009, frame pacing**: `DisplayRefreshMonitorWin` fired from a 16 ms repeating `RunLoop` timer. With Windows' default 15.6 ms timer resolution that fires every ~31 ms, so `requestAnimationFrame`, scrolling and animations ran at ~32 fps, and never above 60 on faster displays. It now waits for the display's vertical blank (`IDXGIOutput::WaitForVBlank`, primary output) on a thread of its own and hands each frame to the main thread at the display's refresh rate. That rate comes from `EnumDisplaySettings` and is checked again every 5 s. Frames are dropped, not queued, while the main thread is busy. The web and GPU processes also call `timeBeginPeriod(1)`.
+- **Prism** calls `timeBeginPeriod(1)` too.
+- **Smooth scrolling** (`SmoothScrolling`, on by default): sets WebKit's `ScrollAnimatorEnabled` (off by default on Windows) through `WKPreferencesSetBoolValueForKeyForTesting`. It applies to open pages straight away.
+
 ## 0.9.49
 
 - **Crash after several right-clicks** (three dumps, all in `WebContextMenuItem::create` under `WKContextMenuItemCreateAsSubmenu`): `WKContextMenuItemSeparatorItem()` returns WebKit's single shared separator without a reference, and Prism released it after adding it to a menu. Each menu with separators dropped a reference until the shared item was freed. Later menus then used freed memory: blank items and doubled dividers first, then the crash. The separator is no longer released (page menu, Translate to… submenu, extension menus).

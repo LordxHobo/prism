@@ -97,6 +97,7 @@ function render(settings) {
   $('videoQualityLimit').value = settings.videoQualityLimit || '1080';
   $('videoDecoder').value = settings.videoDecoder || 'd3d11';
   $('videoCompositor').checked = settings.videoCompositor !== false;
+  $('smoothScrolling').checked = settings.smoothScrolling !== false;
   renderSegmented('tabLayout', settings.tabLayout);
   renderSegmented('groupStyle', settings.groupStyle);
   renderSegmented('newTabShortcuts', settings.newTabShortcuts);
@@ -306,6 +307,9 @@ $('fingerprinting').addEventListener('change', () => {
 });
 $('compatibleDrawing').addEventListener('change', () => {
   setSetting('compatibleDrawing', $('compatibleDrawing').checked ? '1' : '0');
+});
+$('smoothScrolling').addEventListener('change', () => {
+  setSetting('smoothScrolling', $('smoothScrolling').checked ? '1' : '0');
 });
 $('videoCompositor').addEventListener('change', () => {
   setSetting('videoCompositor', $('videoCompositor').checked ? '1' : '0');

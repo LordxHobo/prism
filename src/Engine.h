@@ -14,6 +14,8 @@
 // preferences and one on-disk profile, used by every window and tab.
 namespace engine {
 
+void applySmoothScrolling(); // after Settings > Smooth scrolling changes
+
 // Call before initialize(): wipes the profile if "clear on exit" is on.
 void deleteProfileIfRequested();
 

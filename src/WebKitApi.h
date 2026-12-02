@@ -572,6 +572,8 @@ typedef void (*WKPageGetSourceForFrameFunction)(WKStringRef, WKErrorRef, void*);
 #define PRISM_WK_OPTIONAL(X) \
     /* The page's HTML (Save page as, View page source). */ \
     X(WKPageGetMainFrame, WKFrameRef, (WKPageRef)) \
+    /* Preferences without their own setter (ScrollAnimatorEnabled). */ \
+    X(WKPreferencesSetBoolValueForKeyForTesting, void, (WKPreferencesRef, bool, WKStringRef)) \
     X(WKPageGetSourceForFrame, void, (WKPageRef, WKFrameRef, void*, WKPageGetSourceForFrameFunction)) \
     /* The processes showing a page (tab reports). */ \
     X(WKPageGetProcessIdentifier, WKProcessID, (WKPageRef)) \

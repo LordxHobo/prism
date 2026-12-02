@@ -27,10 +27,17 @@
 
 #include <ole2.h>
 #include <shellapi.h>
+#include <windows.h>
+#include <mmsystem.h>
+
+#pragma comment(lib, "winmm.lib")
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // 1 ms timer ticks instead of Windows' 15.6 ms, so WebKit's timers here
+    // fire when they should (its web and GPU processes do the same).
+    timeBeginPeriod(1);
     // Only load DLLs from Prism's own folder and System32, never from the
     // current directory (protects against DLL planting).
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
