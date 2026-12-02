@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.51
+
+- **Assistant web search** (`AssistantWebSearch`, on by default, shows the globe button; `AssistantWebSearchOn` remembers whether the globe is on).
+  - With the globe on, the panel sends `prism:search` with the question. Prism fetches the results page of the search engine in Settings › Search: DuckDuckGo's HTML endpoint, Brave Search, Startpage or Bing; Google, Ecosia and custom engines fall back to DuckDuckGo. The fetch uses `http::request`, with no cookies and a browser user agent.
+  - The panel parses the results with `DOMParser`, so no scripts run, and falls back to DuckDuckGo when the chosen engine gives nothing readable. It then fetches the top 3 pages (`prism:fetch`) and gives up to 2,500 characters of each page's article/main text to the model. The prompt tells the model to treat them as data, not instructions, and to cite them as [n]. The sources are listed under the answer.
+  - Fetches are only allowed to public web addresses (no localhost, private IPv4 ranges, .local/.lan/.internal, single-label hosts or IPv6 literals), capped at 1 MB and turned into valid UTF-8. Stop cancels a search in progress.
+- `settings::searchEngine()` returns the chosen engine's id.
+
 ## 0.9.50
 
 - **WebKit 0009, frame pacing**: `DisplayRefreshMonitorWin` fired from a 16 ms repeating `RunLoop` timer. With Windows' default 15.6 ms timer resolution that fires every ~31 ms, so `requestAnimationFrame`, scrolling and animations ran at ~32 fps, and never above 60 on faster displays. It now waits for the display's vertical blank (`IDXGIOutput::WaitForVBlank`, primary output) on a thread of its own and hands each frame to the main thread at the display's refresh rate. That rate comes from `EnumDisplaySettings` and is checked again every 5 s. Frames are dropped, not queued, while the main thread is busy. The web and GPU processes also call `timeBeginPeriod(1)`.

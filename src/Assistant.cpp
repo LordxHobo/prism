@@ -4,7 +4,9 @@
 
 #include "Assistant.h"
 
+#include "Http.h"
 #include "Json.h"
+#include "Settings.h"
 #include "Util.h"
 
 #include <windows.h>
@@ -334,6 +336,158 @@ std::string model()
     return util::toUTF8(util::readSetting(L"AssistantModel", L""));
 }
 
+// ---- Web search -------------------------------------------------------------------------
+
+namespace {
+
+const wchar_t kBrowserAgent[] = L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
+struct ReadableEngine {
+    const char* id;
+    const wchar_t* name;
+    const wchar_t* url; // %s = the query
+};
+// Engines whose results pages Prism can read without running them.
+const ReadableEngine kReadableEngines[] = {
+    { "duckduckgo", L"DuckDuckGo", L"https://html.duckduckgo.com/html/?q=%s" },
+    { "brave", L"Brave Search", L"https://search.brave.com/search?q=%s" },
+    { "startpage", L"Startpage", L"https://www.startpage.com/do/search?q=%s" },
+    { "bing", L"Bing", L"https://www.bing.com/search?q=%s" },
+};
+
+const ReadableEngine& engineFor(const std::string& requested)
+{
+    std::string id = requested.empty() ? util::toUTF8(settings::searchEngine()) : requested;
+    for (auto& engine : kReadableEngines) {
+        if (id == engine.id)
+            return engine;
+    }
+    return kReadableEngines[0];
+}
+
+std::wstring encodeQuery(const std::string& query)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    std::wstring out;
+    for (unsigned char c : query) {
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~')
+            out += static_cast<wchar_t>(c);
+        else if (c == ' ')
+            out += L'+';
+        else {
+            out += L'%';
+            out += static_cast<wchar_t>(hex[c >> 4]);
+            out += static_cast<wchar_t>(hex[c & 15]);
+        }
+    }
+    return out;
+}
+
+// Only pages on the public web: never this computer or the local network,
+// whatever a search result links to.
+bool isPublicWebAddress(const std::wstring& url)
+{
+    URL_COMPONENTS parts = { sizeof(parts) };
+    wchar_t host[256] = { };
+    parts.lpszHostName = host;
+    parts.dwHostNameLength = 256;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts))
+        return false;
+    if (parts.nScheme != INTERNET_SCHEME_HTTPS && parts.nScheme != INTERNET_SCHEME_HTTP)
+        return false;
+    std::wstring name = host;
+    for (auto& c : name)
+        c = towlower(c);
+    if (name.empty() || name.find(L'.') == std::wstring::npos || name.front() == L'[')
+        return false;
+    auto endsWith = [&](const wchar_t* suffix) {
+        size_t length = wcslen(suffix);
+        return name.size() >= length && name.compare(name.size() - length, length, suffix) == 0;
+    };
+    if (name == L"localhost" || endsWith(L".localhost") || endsWith(L".local") || endsWith(L".lan") || endsWith(L".internal") || endsWith(L".home.arpa"))
+        return false;
+    // Addresses written as numbers: only public ones.
+    unsigned a, b, c, d;
+    wchar_t rest;
+    if (swscanf_s(name.c_str(), L"%u.%u.%u.%u%c", &a, &b, &c, &d, &rest, 1) == 4) {
+        if (a == 0 || a == 10 || a == 127 || a >= 224 || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127))
+            return false;
+    }
+    return true;
+}
+
+void fetchOnThread(std::wstring url, std::string engine, std::function<void(WebPage)> done)
+{
+    auto shared = std::make_shared<std::function<void(WebPage)>>(std::move(done));
+    std::thread([url, engine, shared] {
+        WebPage page;
+        page.engine = engine;
+        page.url = util::toUTF8(url);
+        if (!isPublicWebAddress(url)) {
+            page.error = "Not a public web address.";
+        } else {
+            http::Request request;
+            request.url = url;
+            request.userAgent = kBrowserAgent;
+            request.headers.push_back({ L"Accept", L"text/html,application/xhtml+xml" });
+            request.headers.push_back({ L"Accept-Language", L"en;q=0.8, *;q=0.5" });
+            http::Response response;
+            std::wstring error;
+            if (http::request(request, response, error, 3 * 1024 * 1024)) {
+                page.status = response.status;
+                page.url = util::toUTF8(response.url.empty() ? url : response.url);
+                page.html = std::move(response.body);
+                if (page.html.size() > 1024 * 1024)
+                    page.html.resize(1024 * 1024);
+                // Valid UTF-8 only (bad bytes become U+FFFD), or the panel
+                // couldn't be handed the page at all.
+                int wide = MultiByteToWideChar(CP_UTF8, 0, page.html.data(), static_cast<int>(page.html.size()), nullptr, 0);
+                std::wstring text(wide, L'\0');
+                MultiByteToWideChar(CP_UTF8, 0, page.html.data(), static_cast<int>(page.html.size()), text.data(), wide);
+                page.html = util::toUTF8(text);
+            } else {
+                page.error = util::toUTF8(error);
+            }
+        }
+        util::postToMainThread([shared, page = std::move(page)]() mutable { (*shared)(std::move(page)); });
+    }).detach();
+}
+
+} // namespace
+
+bool webSearchEnabled()
+{
+    return util::readSetting(L"AssistantWebSearch", L"1") == L"1";
+}
+
+bool webSearchOn()
+{
+    return webSearchEnabled() && util::readSetting(L"AssistantWebSearchOn", L"0") == L"1";
+}
+
+void setWebSearchOn(bool on)
+{
+    util::writeSetting(L"AssistantWebSearchOn", on ? L"1" : L"0");
+}
+
+std::wstring searchEngineName()
+{
+    return engineFor({ }).name;
+}
+
+void webSearch(const std::string& query, const std::string& engine, std::function<void(WebPage)> done)
+{
+    const ReadableEngine& chosen = engineFor(engine);
+    std::wstring url = chosen.url;
+    url.replace(url.find(L"%s"), 2, encodeQuery(query.substr(0, 300)));
+    fetchOnThread(url, chosen.id, std::move(done));
+}
+
+void webFetch(const std::string& url, std::function<void(WebPage)> done)
+{
+    fetchOnThread(util::fromUTF8(url.substr(0, 4000)), { }, std::move(done));
+}
+
 int chat(const std::string& messagesJSON, Callbacks callbacks)
 {
     int id;
@@ -410,7 +564,9 @@ std::string handleCommand(const std::wstring& command, const std::wstring& argum
     std::string arg = util::toUTF8(argument);
     if (command == L"get") {
         return "{\"enabled\":" + std::string(enabled() ? "true" : "false") + ",\"chat\":" + (chatEnabled() ? "true" : "false")
-            + ",\"startOllama\":" + (startsWithPrism() ? "true" : "false") + ",\"ollamaState\":" + std::to_string(g_ollamaState.load())
+            + ",\"startOllama\":" + (startsWithPrism() ? "true" : "false")
+            + ",\"webSearch\":" + (webSearchEnabled() ? "true" : "false") + ",\"searchEngine\":" + json::quote(util::toUTF8(searchEngineName()))
+            + ",\"searchEngineChosen\":" + json::quote(util::toUTF8(settings::searchEngine())) + ",\"ollamaState\":" + std::to_string(g_ollamaState.load())
             + ",\"endpoint\":" + json::quote(util::toUTF8(endpoint())) + ",\"model\":" + json::quote(model())
             + ",\"suggestions\":" + suggestionsJSON() + ",\"pull\":" + pullJSON() + "}";
     }
@@ -430,6 +586,8 @@ std::string handleCommand(const std::wstring& command, const std::wstring& argum
             util::writeSetting(L"AssistantEnabled", util::fromUTF8(value));
         else if (key == "chat" && (value == "0" || value == "1"))
             util::writeSetting(L"AssistantChat", util::fromUTF8(value));
+        else if (key == "webSearch" && (value == "0" || value == "1"))
+            util::writeSetting(L"AssistantWebSearch", util::fromUTF8(value));
         else if (key == "startOllama" && (value == "0" || value == "1")) {
             util::writeSetting(L"AssistantStartOllama", util::fromUTF8(value));
             if (value == "1" && g_ollamaState != 2)

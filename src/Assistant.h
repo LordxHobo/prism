@@ -36,6 +36,26 @@ struct Callbacks {
     std::function<void(const std::string& error)> onDone;
 };
 int chat(const std::string& messagesJSON, Callbacks);
+
+// Web search for the assistant ("Search the web" in the panel), with the
+// search engine in Settings > Search when Prism can read its results
+// (DuckDuckGo, Brave Search, Startpage, Bing), else DuckDuckGo.
+bool webSearchEnabled();  // Settings > Assistant
+bool webSearchOn();       // the panel's globe button
+void setWebSearchOn(bool);
+std::wstring searchEngineName();
+// A search results page (engine "" = the one in Settings), or a page from
+// them. Only public web addresses; the HTML (at most 1 MB) arrives on the
+// main thread. status 0 = no answer (error says why).
+struct WebPage {
+    std::string engine; // for searches: whose results these are
+    int status { 0 };
+    std::string url;
+    std::string html;
+    std::string error;
+};
+void webSearch(const std::string& query, const std::string& engine, std::function<void(WebPage)>);
+void webFetch(const std::string& url, std::function<void(WebPage)>);
 void cancel(int id);
 
 } // namespace assistant

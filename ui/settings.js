@@ -879,6 +879,12 @@ function showAssistant(data) {
   $('assistantEnabled').checked = !!data.enabled;
   $('assistantChat').checked = !!data.chat;
   $('assistantChat').disabled = !data.enabled;
+  $('assistantWebSearch').checked = !!data.webSearch;
+  $('assistantWebSearch').disabled = !data.enabled || !data.chat;
+  const readable = ['duckduckgo', 'brave', 'startpage', 'bing'].includes(data.searchEngineChosen);
+  $('assistantSearchHelp').textContent = 'A globe button in the panel: when it\u2019s on, your question is searched with ' + data.searchEngine
+    + ' (Settings \u203a Search) and the top results are read and given to the model, with the sources listed under the answer. Only your question goes to the search engine.'
+    + (readable ? '' : ' Prism can\u2019t read the results of the search engine you chose, so it uses DuckDuckGo for this.');
   $('assistantStartOllama').checked = !!data.startOllama;
   $('assistantStartOllama').disabled = !data.enabled;
   const started = {
@@ -918,6 +924,7 @@ function showAssistant(data) {
   showAssistantModels();
 }
 $('assistantEnabled').addEventListener('change', () => showAssistant(ask('assistant.set', 'enabled\n' + ($('assistantEnabled').checked ? '1' : '0'))));
+$('assistantWebSearch').addEventListener('change', () => showAssistant(ask('assistant.set', 'webSearch\n' + ($('assistantWebSearch').checked ? '1' : '0'))));
 $('assistantStartOllama').addEventListener('change', () => {
   showAssistant(ask('assistant.set', 'startOllama\n' + ($('assistantStartOllama').checked ? '1' : '0')));
   // Starting takes a moment.

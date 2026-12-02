@@ -332,3 +332,41 @@ header .name {
   opacity: 0.4;
   cursor: default;
 }
+
+/* Search the web: the globe in the message box. */
+.icon.toggle {
+  color: var(--text-dim);
+}
+
+.icon.toggle[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.sources {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.sources .label {
+  color: var(--text-dim);
+  margin-bottom: 2px;
+}
+
+.sources ol {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.sources li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sources .host {
+  color: var(--text-dim);
+  margin-left: 4px;
+}

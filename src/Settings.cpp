@@ -90,6 +90,11 @@ std::string jsonBool(bool value)
 
 } // namespace
 
+std::wstring searchEngine()
+{
+    return searchEngineId();
+}
+
 std::wstring searchURL()
 {
     std::wstring id = searchEngineId();

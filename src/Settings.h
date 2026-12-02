@@ -13,6 +13,7 @@ namespace settings {
 
 // Address-bar search. Returns a URL template where %s is the query.
 std::wstring searchURL();
+std::wstring searchEngine(); // "duckduckgo", "google", ..., or "custom"
 
 // "newtab" or "restore" (reopen the tabs from last time).
 bool restoreSession();

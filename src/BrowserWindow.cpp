@@ -1470,6 +1470,9 @@ std::string BrowserWindow::assistantStateJSON() const
     json += ",\"model\":" + json::quote(assistant::model());
     json += ",\"page\":" + std::string(tab && !tab->extensionPages && !engine::isInternalURL(tab->url) ? "true" : "false");
     json += ",\"title\":" + json::quote(tab ? util::toUTF8(tab->title) : std::string());
+    json += ",\"webSearch\":" + std::string(assistant::webSearchEnabled() ? "true" : "false");
+    json += ",\"webSearchOn\":" + std::string(assistant::webSearchOn() ? "true" : "false");
+    json += ",\"searchEngine\":" + json::quote(util::toUTF8(assistant::searchEngineName()));
     return json + "}";
 }
 
@@ -1609,6 +1612,32 @@ std::string BrowserWindow::handleAssistantCommand(const std::wstring& command, c
     }
     if (command == L"state")
         return assistantStateJSON();
+    if (command == L"webSearch") {
+        assistant::setWebSearchOn(argument == L"1");
+        return "true";
+    }
+    if (command == L"search" || command == L"fetch") {
+        // {"id": n, "query" or "url": ..., "engine": ...}; the page comes back
+        // as a "web" message with the same id.
+        json::Value request;
+        if (!assistant::webSearchEnabled() || !json::parse(util::toUTF8(argument), request))
+            return "false";
+        int id = static_cast<int>(request["id"].asNumber());
+        HWND hwnd = m_hwnd;
+        auto deliver = [hwnd, id](assistant::WebPage page) {
+            BrowserWindow* window = liveWindow(hwnd);
+            if (!window)
+                return;
+            window->sendToAssistant("{\"type\":\"web\",\"id\":" + std::to_string(id) + ",\"engine\":" + json::quote(page.engine)
+                + ",\"status\":" + std::to_string(page.status) + ",\"url\":" + json::quote(page.url) + ",\"error\":" + json::quote(page.error)
+                + ",\"html\":" + json::quote(page.html) + "}");
+        };
+        if (command == L"search")
+            assistant::webSearch(request["query"].asString(), request["engine"].asString(), deliver);
+        else
+            assistant::webFetch(request["url"].asString(), deliver);
+        return "true";
+    }
     if (command == L"stop") {
         int id = _wtoi(argument.c_str());
         if (std::find(m_assistantChats.begin(), m_assistantChats.end(), id) != m_assistantChats.end())
