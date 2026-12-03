@@ -1,0 +1,51 @@
+From fdd429e32c7a4f686d247aa5203a25c8befc9dcd Mon Sep 17 00:00:00 2001
+From: Prism <prism@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 18:57:26 +0100
+Subject: [PATCH] [Win] Keep the display refresh monitor running for clients
+ that skip frames
+
+On a display faster than a client's rate (a page at 60 fps on a 120 or
+240 Hz display), the client skips every other frame. DisplayRefreshMonitor
+stops after the first frame no one scheduled (max unscheduled fire count 0),
+so the client was left marked scheduled with the monitor stopped: the page
+stopped drawing until something else (a tab switch) repainted it. Allow
+enough unscheduled frames to reach clients down to 15 fps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019X28K2coUnNZvKhnNRt87q
+---
+ .../graphics/win/DisplayRefreshMonitorWin.cpp         | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp b/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp
+index 6a3d1f0de..39d5f7109 100644
+--- a/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp
++++ b/Source/WebCore/platform/graphics/win/DisplayRefreshMonitorWin.cpp
+@@ -26,6 +26,7 @@
+ #include "config.h"
+ #include "DisplayRefreshMonitorWin.h"
+ 
++#include <algorithm>
+ #include <windows.h>
+ #include <dxgi.h>
+ #include <wtf/MonotonicTime.h>
+@@ -163,6 +164,16 @@ void DisplayRefreshMonitorWin::vblankFired()
+     FramesPerSecond rate = m_framesPerSecond.load();
+     if (m_currentUpdate.updatesPerSecond != rate)
+         m_currentUpdate = { 0, rate };
++    {
++        // Clients ask for frames at their own rate (a page at 60 or 30 fps),
++        // and on a faster display (120, 240 Hz) skip the frames between.
++        // The base class stops after a frame nobody asked for, which would
++        // leave such a client waiting for a frame that never comes: the page
++        // stops drawing until something else repaints it. Keep going for
++        // enough frames to reach clients down to 15 fps.
++        Locker locker { lock() };
++        setMaxUnscheduledFireCount(std::max<unsigned>(1, rate / 15));
++    }
+     displayLinkFired(m_currentUpdate);
+     m_currentUpdate = m_currentUpdate.nextUpdate();
+ }
+-- 
+2.43.0
+

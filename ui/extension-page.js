@@ -1149,9 +1149,21 @@
     // are visible to the scripts after it. An inline <script> runs at once
     // when inserted; eval is the fallback if inline scripts are blocked
     // (eval keeps const/let to itself, which is why it isn't the first try).
+    // Prism loads the files a worker imports with plain string paths as
+    // <script src> before the worker (shared global scope, like a worker);
+    // those are skipped here.
+    const loaded = new Set(Array.from(document.querySelectorAll('script[src]'), (script) => script.src));
+    // eval keeps a script's top-level const/let/class to itself; at the
+    // start of a line they are almost always top level, so make them vars
+    // (global, like the worker's shared scope).
+    const globalize = (code) => code
+      .replace(/^(?:const|let)(?=\s+[\w$\[{])/gm, 'var')
+      .replace(/^class\s+([\w$]+)/gm, 'var $1 = class $1');
     window.importScripts = (...urls) => {
       for (const url of urls) {
         const absolute = new URL(url, location.href).href;
+        if (loaded.has(absolute)) continue;
+        loaded.add(absolute);
         const code = window.prompt('prism-ext:read\n' + absolute);
         if (code === null) throw new Error("importScripts: couldn't load " + url);
         const marker = '__prismImported' + Math.random().toString(36).slice(2);
@@ -1168,7 +1180,7 @@
         } else if (failure) {
           throw failure;
         } else {
-          (0, eval)(code + '\n//# sourceURL=' + absolute);
+          (0, eval)(globalize(code) + '\n//# sourceURL=' + absolute);
         }
       }
     };

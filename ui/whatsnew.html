@@ -22,12 +22,20 @@
     <img class="logo" src="prism.svg" alt="">
     <div>
       <h1>What's new in Prism</h1>
-      <span class="version">Version 0.9.51</span>
+      <span class="version">Version 0.9.52</span>
     </div>
   </header>
 
   <div class="card">
-    <h2 style="margin-top:0">The assistant can search the web</h2>
+    <h2 style="margin-top:0">Fixes</h2>
+    <ul>
+      <li>Pages no longer stop drawing. On screens faster than 60 Hz (120 or 240 Hz, say), a page could stop updating after a moment: scrolling and clicks still worked, but you only saw the result after switching tabs. This came with 0.9.50's new frame pacing.</li>
+      <li>Extensions whose background script loads other files (for example <i>Enhancer for YouTube</i>, "Can't find variable: config") now see those files' settings and functions. This applies to every extension that works this way, not just one.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>The assistant can search the web</h2>
     <p>Click the globe in the assistant's message box to turn on web search. Your question is then searched with your search engine (DuckDuckGo unless you changed it in <b>Settings › Search</b>). Prism reads the top results and gives them to the model, and the sources are listed under the answer, ready to open.</p>
     <p>Only your question goes to the search engine. The model still runs on your PC. Prism can read results from DuckDuckGo, Brave Search, Startpage and Bing; with Google or Ecosia it uses DuckDuckGo for this. You can remove the globe in <b>Settings › Assistant › Search the web</b>.</p>
   </div>

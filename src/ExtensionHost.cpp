@@ -1124,6 +1124,86 @@ void stopBackground(const std::string& extId)
     DestroyWindow(host->hwnd);
 }
 
+// A path inside the extension ("js/a/../b.js" -> "js/b.js"); empty if it
+// leaves the folder or isn't a plain relative path.
+std::string normalizeExtensionPath(const std::string& base, std::string relative)
+{
+    relative = relative.substr(0, relative.find_first_of("?#"));
+    if (relative.empty() || relative.find("://") != std::string::npos || relative.rfind("//", 0) == 0)
+        return { };
+    std::string joined;
+    if (relative[0] == '/')
+        joined = relative.substr(1);
+    else {
+        size_t slash = base.find_last_of('/');
+        joined = (slash == std::string::npos ? std::string() : base.substr(0, slash + 1)) + relative;
+    }
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (start <= joined.size()) {
+        size_t end = joined.find('/', start);
+        if (end == std::string::npos)
+            end = joined.size();
+        std::string part = joined.substr(start, end - start);
+        if (part == "..") {
+            if (parts.empty())
+                return { };
+            parts.pop_back();
+        } else if (!part.empty() && part != ".")
+            parts.push_back(part);
+        start = end + 1;
+    }
+    std::string result;
+    for (auto& part : parts)
+        result += (result.empty() ? "" : "/") + part;
+    return result;
+}
+
+// The importScripts("a.js", "b.js") calls with plain string arguments in a
+// classic service worker, and theirs in turn, dependencies first.
+//
+// A worker's importScripts runs each file as a classic script, so a
+// top-level "const config = ..." in one is visible to the next. A page can
+// only do that synchronously with an inline script, which an extension's
+// security policy blocks, or eval, which keeps const/let/class to itself:
+// "Can't find variable: config". Loading these files as <script src> before
+// the worker gives them the worker's shared global scope, and importScripts
+// then skips files that are already there.
+void collectImportedScripts(Extension& ext, const std::string& script, std::set<std::string>& visiting, std::set<std::string>& seen, std::vector<std::string>& order)
+{
+    if (visiting.size() > 64 || !visiting.insert(script).second)
+        return;
+    fs::path file = internal::resolve(ext, script);
+    std::string code = file.empty() ? std::string() : util::readFile(file.wstring());
+    static const std::regex call(R"(\bimportScripts\s*\(([^()]*)\))");
+    static const std::regex literal(R"re(\s*(?:'([^'\\\n]*)'|"([^"\\\n]*)")\s*(,|$))re");
+    for (auto it = std::sregex_iterator(code.begin(), code.end(), call); it != std::sregex_iterator(); ++it) {
+        std::string args = (*it)[1].str();
+        std::vector<std::string> paths;
+        bool plain = true;
+        for (auto at = args.cbegin(); at != args.cend();) {
+            std::smatch match;
+            if (!std::regex_search(at, args.cend(), match, literal, std::regex_constants::match_continuous)) {
+                plain = false;
+                break;
+            }
+            paths.push_back(match[1].matched ? match[1].str() : match[2].str());
+            at = match[0].second;
+        }
+        if (!plain)
+            continue;
+        for (auto& path : paths) {
+            std::string resolved = normalizeExtensionPath(script, path);
+            if (resolved.empty() || seen.count(resolved) || internal::resolve(ext, resolved).empty())
+                continue;
+            collectImportedScripts(ext, resolved, visiting, seen, order);
+            if (seen.insert(resolved).second)
+                order.push_back(resolved);
+        }
+    }
+    visiting.erase(script);
+}
+
 // MV2 "scripts" and MV3 service workers run in a page Prism writes into the
 // extension's folder.
 std::string backgroundPageFor(Extension& ext)
@@ -1133,8 +1213,13 @@ std::string backgroundPageFor(Extension& ext)
     std::vector<std::string> scripts = ext.backgroundScripts;
     bool module = false;
     if (scripts.empty() && !ext.serviceWorker.empty()) {
-        scripts.push_back(ext.serviceWorker);
         module = ext.serviceWorkerModule;
+        std::string worker = normalizeExtensionPath({ }, ext.serviceWorker);
+        if (!module && !worker.empty()) {
+            std::set<std::string> visiting, seen { worker };
+            collectImportedScripts(ext, worker, visiting, seen, scripts);
+        }
+        scripts.push_back(ext.serviceWorker);
     }
     if (scripts.empty())
         return { };
