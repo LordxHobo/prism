@@ -22,12 +22,36 @@
     <img class="logo" src="prism.svg" alt="">
     <div>
       <h1>What's new in Prism</h1>
-      <span class="version">Version 0.9.52</span>
+      <span class="version">Version 0.9.53</span>
     </div>
   </header>
 
   <div class="card">
-    <h2 style="margin-top:0">Fixes</h2>
+    <h2 style="margin-top:0">Faster pages with videos and 3D</h2>
+    <ul>
+      <li>Pages with several videos, or videos next to 3D graphics (WebGL), no longer crawl. Every new video frame used to redraw the page on its own and wait for the screen, holding up the 3D drawing and other tabs. Now all new frames are drawn together, once per screen refresh.</li>
+      <li>Videos in background tabs (and minimized windows) no longer redraw while you can't see them, so switching back to a tab draws it right away instead of showing a blank page.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Extensions</h2>
+    <ul>
+      <li>Content scripts that ask to run in the page's own world ("world": "MAIN", Chrome's way for scripts that work with the page's code, like <i>Enhancer for YouTube</i>'s player controls) now run there. Before, they ran apart from the page and couldn't see its events, so such extensions loaded without errors but did nothing. Also for <code>scripting.executeScript</code> with <code>world: "MAIN"</code>.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Assistant</h2>
+    <ul>
+      <li>Answers fit the side panel: long links, code and words wrap instead of running off the side.</li>
+      <li>Tables in answers show as tables.</li>
+      <li>Drag the panel's left edge to make it wider or narrower (Prism remembers the width). Double-click the edge for the default width.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Fixes (0.9.52)</h2>
     <ul>
       <li>Pages no longer stop drawing. On screens faster than 60 Hz (120 or 240 Hz, say), a page could stop updating after a moment: scrolling and clicks still worked, but you only saw the result after switching tabs. This came with 0.9.50's new frame pacing.</li>
       <li>Extensions whose background script loads other files (for example <i>Enhancer for YouTube</i>, "Can't find variable: config") now see those files' settings and functions. This applies to every extension that works this way, not just one.</li>

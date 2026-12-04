@@ -1,0 +1,172 @@
+From 3d915c56c85c1720e7792a5fa572a7ad57f8fb73 Mon Sep 17 00:00:00 2001
+From: Prism <prism@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 18:03:26 +0100
+Subject: [PATCH] [Win] Video frames: one redraw per scene for all new frames,
+ none into hidden windows
+
+A new video frame recomposited (and presented) every scene showing it
+right away, on the stream work queue that WebGL and every page's rendering
+updates share. Present waits for the display, so a page with a few videos,
+or a video beside WebGL, crawled, and other tabs' updates queued behind it.
+
+Now deliveries only mark the scenes, and one task queued after the work
+already waiting draws each of them once. A scene whose window is hidden (a
+background tab) or minimized isn't redrawn; the page's next update draws it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019X28K2coUnNZvKhnNRt87q
+---
+ .../WebKit/GPUProcess/graphics/wc/WCScene.cpp |  5 +++
+ .../GPUProcess/graphics/wc/WCSceneContext.cpp | 17 +++++++++-
+ .../GPUProcess/graphics/wc/WCSceneContext.h   |  4 +++
+ .../graphics/wc/WCVideoLayerManager.cpp       | 31 ++++++++++++++++++-
+ .../graphics/wc/WCVideoLayerManager.h         |  6 ++++
+ 5 files changed, 61 insertions(+), 2 deletions(-)
+
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+index b42ad5728..ba67c2793 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCScene.cpp
+@@ -331,6 +331,11 @@ void WCScene::recomposite()
+     // the next update.
+     if (!m_canRecomposite || !m_rootLayer || !m_context || !m_textureMapper || m_viewport.isEmpty())
+         return;
++    // A background tab's video: drawn when the tab is shown again (its
++    // page sends an update then). Presenting into a hidden window only
++    // takes time from the thread every page and WebGL canvas shares.
++    if (!m_context->isWindowVisible())
++        return;
+     auto* root = m_layers.get(*m_rootLayer);
+     if (!root || !m_context->makeContextCurrent())
+         return;
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp
+index c93e34087..f3f1248b8 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.cpp
+@@ -26,6 +26,10 @@
+ #include "config.h"
+ #include "WCSceneContext.h"
+ 
++#if OS(WINDOWS)
++#include <windows.h>
++#endif
++
+ #if USE(GRAPHICS_LAYER_WC)
+ 
+ #include <WebCore/GLContext.h>
+@@ -38,12 +42,23 @@ namespace WebKit {
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(WCSceneContext);
+ 
+ WCSceneContext::WCSceneContext(uint64_t nativeWindow)
+-    : m_glContext(WebCore::GLContext::create(WebCore::PlatformDisplay::sharedDisplay(), reinterpret_cast<GLNativeWindowType>(nativeWindow)))
++    : m_nativeWindow(nativeWindow)
++    , m_glContext(WebCore::GLContext::create(WebCore::PlatformDisplay::sharedDisplay(), reinterpret_cast<GLNativeWindowType>(nativeWindow)))
+ {
+ }
+ 
+ WCSceneContext::~WCSceneContext() = default;
+ 
++bool WCSceneContext::isWindowVisible() const
++{
++#if OS(WINDOWS)
++    HWND window = reinterpret_cast<HWND>(m_nativeWindow);
++    return window && IsWindowVisible(window) && !IsIconic(GetAncestor(window, GA_ROOT));
++#else
++    return true;
++#endif
++}
++
+ bool WCSceneContext::makeContextCurrent()
+ {
+     if (!m_glContext)
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.h b/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.h
+index 4bbcd3dea..9274ac58a 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.h
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCSceneContext.h
+@@ -45,8 +45,12 @@ public:
+     bool makeContextCurrent();
+     std::unique_ptr<WebCore::TextureMapper> createTextureMapper();
+     void swapBuffers();
++    // False while the view's window is hidden (a background tab) or
++    // minimized: nothing drawn into it would be seen.
++    bool isWindowVisible() const;
+ 
+ private:
++    const uint64_t m_nativeWindow;
+     const std::unique_ptr<WebCore::GLContext> m_glContext;
+ };
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.cpp b/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.cpp
+index 6964cf218..9a47d7810 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.cpp
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.cpp
+@@ -110,7 +110,36 @@ void WCVideoLayerManager::deliver(WebCore::ProcessIdentifier process, uint64_t v
+         return;
+     auto& layer = ensureLayer(process, videoLayer);
+     layer.setFrame(WTF::move(*frame));
+-    for (auto* scene : copyToVector(layer.scenes().values()))
++    for (auto* scene : layer.scenes().values())
++        m_dirtyScenes.add(scene);
++    // Recompositing right here meant one present (which waits for the
++    // display) per frame per video, all on the thread WebGL and every
++    // page's updates share: pages with a few videos, or a video next to
++    // WebGL, crawled. Draw each scene once, after the work already queued.
++    if (m_dirtyScenes.isEmpty() || m_recompositeScheduled)
++        return;
++    m_recompositeScheduled = true;
++    remoteGraphicsStreamWorkQueue().dispatch([] {
++        WCVideoLayerManager::singleton().recompositeDirtyScenes();
++    });
++}
++
++void WCVideoLayerManager::recompositeDirtyScenes()
++{
++    m_recompositeScheduled = false;
++    auto dirty = std::exchange(m_dirtyScenes, { });
++    // Only scenes that still show a video (a scene detaches its videos
++    // before it goes away).
++    HashSet<WCScene*> live;
++    for (auto& layers : m_layers.values()) {
++        for (auto& layer : layers.values()) {
++            for (auto* scene : layer->scenes().values()) {
++                if (dirty.contains(scene))
++                    live.add(scene);
++            }
++        }
++    }
++    for (auto* scene : live)
+         scene->recomposite();
+ }
+ 
+diff --git a/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.h b/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.h
+index b9ab93210..c15adfb48 100644
+--- a/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.h
++++ b/Source/WebKit/GPUProcess/graphics/wc/WCVideoLayerManager.h
+@@ -31,6 +31,7 @@
+ #include <WebCore/ProcessIdentifier.h>
+ #include <WebCore/SharedMemory.h>
+ #include <wtf/HashMap.h>
++#include <wtf/HashSet.h>
+ #include <wtf/Lock.h>
+ 
+ namespace WebCore {
+@@ -69,11 +70,16 @@ private:
+     using VideoLayers = HashMap<uint64_t, std::unique_ptr<VideoLayer>>;
+ 
+     void deliver(WebCore::ProcessIdentifier, uint64_t videoLayer);
++    void recompositeDirtyScenes();
+     VideoLayer& ensureLayer(WebCore::ProcessIdentifier, uint64_t videoLayer);
+     void removeLayer(WebCore::ProcessIdentifier, uint64_t videoLayer, std::unique_ptr<VideoLayer>&&);
+ 
+     // The compositing thread only.
+     HashMap<WebCore::ProcessIdentifier, VideoLayers> m_layers;
++    // Scenes with a new video frame, drawn once by one task however many
++    // frames (and videos) arrived meanwhile.
++    HashSet<WCScene*> m_dirtyScenes;
++    bool m_recompositeScheduled { false };
+ 
+     // Frames on their way to the compositing thread: the newest per video.
+     Lock m_pendingLock;
+-- 
+2.43.0
+

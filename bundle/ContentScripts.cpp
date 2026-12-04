@@ -126,6 +126,42 @@ JSValueRef nativeCall(JSContextRef context, JSObjectRef, JSObjectRef, size_t cou
     return undefined;
 }
 
+// __prismRunInPage(source, url): runs an extension's "world": "MAIN"
+// content script in the page's own world of the same document, as a
+// classic script (its top-level declarations become the page's, like in
+// Chrome). Only the extension's world has this function. An uncaught error
+// comes back as a string, for the extension's console.
+JSValueRef runInPageCall(JSContextRef context, JSObjectRef, JSObjectRef, size_t count, const JSValueRef arguments[], JSValueRef* exception)
+{
+    JSValueRef undefined = JSValueMakeUndefined(context);
+    if (count < 2)
+        return undefined;
+    auto found = g_byContext.find(JSContextGetGlobalContext(context));
+    if (found == g_byContext.end())
+        return undefined;
+    WKBundleFrameRef frame = g_documents[found->second].frame;
+    JSGlobalContextRef page = frame ? WKBundleFrameGetJavaScriptContextForWorld(frame, WKBundleScriptWorldNormalWorld()) : nullptr;
+    if (!page)
+        return undefined;
+    JSStringRef source = JSValueToStringCopy(context, arguments[0], exception);
+    if (!source)
+        return undefined;
+    JSStringRef url = JSValueToStringCopy(context, arguments[1], exception);
+    JSValueRef thrown = nullptr;
+    JSEvaluateScript(page, source, nullptr, url, 1, &thrown);
+    JSStringRelease(source);
+    if (url)
+        JSStringRelease(url);
+    if (thrown && exception) {
+        // A value of the page's world can't go to the extension's: its text.
+        if (JSStringRef text = JSValueToStringCopy(page, thrown, nullptr)) {
+            *exception = JSValueMakeString(context, text);
+            JSStringRelease(text);
+        }
+    }
+    return undefined;
+}
+
 // The extension's world in a frame's current document, with __prismNative
 // in it (made the first time).
 JSGlobalContextRef documentFor(WKBundlePageRef page, WKBundleFrameRef frame, const std::string& extensionId)
@@ -155,6 +191,10 @@ JSGlobalContextRef documentFor(WKBundlePageRef page, WKBundleFrameRef frame, con
     JSObjectRef global = JSContextGetGlobalObject(context);
     JSStringRef name = JSStringCreateWithUTF8CString("__prismNative");
     JSObjectRef function = JSObjectMakeFunctionWithCallback(context, name, nativeCall);
+    JSObjectSetProperty(context, global, name, function, kPrismJSReadOnlyDontEnumDontDelete, nullptr);
+    JSStringRelease(name);
+    name = JSStringCreateWithUTF8CString("__prismRunInPage");
+    function = JSObjectMakeFunctionWithCallback(context, name, runInPageCall);
     JSObjectSetProperty(context, global, name, function, kPrismJSReadOnlyDontEnumDontDelete, nullptr);
     JSStringRelease(name);
     return context;
@@ -306,14 +346,25 @@ void execute(WKBundlePageRef page, const std::string& body)
     std::string extensionId = body.substr(first + 1, second - first - 1);
     std::string answer = "{\"ok\":false,\"error\":\"The page isn't available.\"}";
     WKBundleFrameRef frame = WKBundlePageGetMainFrame(page);
-    if (JSGlobalContextRef context = frame ? documentFor(page, frame, extensionId) : nullptr) {
+    // "main:<extension>" / "mainfiles:<extension>": scripting.executeScript's
+    // world: "MAIN" (files run as they are: their value isn't JSON text).
+    bool files = extensionId.rfind("mainfiles:", 0) == 0;
+    bool mainWorld = files || extensionId.rfind("main:", 0) == 0;
+    if (mainWorld)
+        extensionId = extensionId.substr(files ? 10 : 5);
+    JSGlobalContextRef context = !frame ? nullptr
+        : mainWorld ? WKBundleFrameGetJavaScriptContextForWorld(frame, WKBundleScriptWorldNormalWorld())
+        : documentFor(page, frame, extensionId);
+    if (context) {
         JSStringRef source = JSStringCreateWithUTF8CString(body.c_str() + second + 1);
         JSStringRef url = JSStringCreateWithUTF8CString(("prism-extension://" + extensionId + "/executeScript.js").c_str());
         JSValueRef exception = nullptr;
         JSValueRef value = JSEvaluateScript(context, source, nullptr, url, 1, &exception);
         JSStringRelease(url);
         JSStringRelease(source);
-        if (value) {
+        if (files)
+            answer = exception ? "{\"ok\":false,\"error\":\"The script threw an error.\"}" : "{\"ok\":true,\"value\":null}";
+        else if (value) {
             if (JSStringRef text = JSValueToStringCopy(context, value, nullptr)) {
                 answer = toUTF8(text);
                 JSStringRelease(text);

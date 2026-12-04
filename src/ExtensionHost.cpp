@@ -1672,7 +1672,11 @@ bool mayScript(const Extension& ext, const tabs::Info& tab)
     return false;
 }
 
-void runInTab(Extension& ext, int tabId, const std::string& script, std::unique_ptr<ScriptCall> call)
+// scripting.executeScript's world: "MAIN" (the page's own world): MainFunc
+// for a wrapped func (its result comes back), MainFiles for files run as
+// they are (a page's security policy can forbid eval; no result).
+enum class ScriptWorld { Extension, MainFunc, MainFiles };
+void runInTab(Extension& ext, int tabId, const std::string& script, std::unique_ptr<ScriptCall> call, ScriptWorld world = ScriptWorld::Extension)
 {
     tabs::Info tab;
     if (!tabs::find(tabId, tab)) {
@@ -1688,7 +1692,7 @@ void runInTab(Extension& ext, int tabId, const std::string& script, std::unique_
         int id = g_nextExec++;
         bool first = g_execCalls.empty();
         g_execCalls[id] = { std::move(call), GetTickCount64() + 10000 };
-        WKPagePostMessageToInjectedBundle(tab.page, stringUTF8("prism:exec").get(), stringUTF8(std::to_string(id) + "\t" + own->id + "\t" + script).get());
+        WKPagePostMessageToInjectedBundle(tab.page, stringUTF8("prism:exec").get(), stringUTF8(std::to_string(id) + "\t" + (world == ScriptWorld::MainFunc ? "main:" : world == ScriptWorld::MainFiles ? "mainfiles:" : "") + own->id + "\t" + script).get());
         if (first)
             SetTimer(nullptr, 0, 1000, execTimeouts);
         return;
@@ -2302,12 +2306,15 @@ void pageOperation(Extension& ext, Context& context, const std::string& op, cons
         call->listener = Reply(listener);
         if (op == "scripting.executeScript") {
             call->scripting = true;
+            bool mainWorld = details["world"].asString() == "MAIN";
             std::string script;
             if (details["func"].isString())
                 script = resultWrapper("(" + details["func"].asString() + ").apply(null, " + (details["args"].isArray() ? raw(text, details["args"]) : "[]") + ")");
+            else if (mainWorld)
+                script = readFiles(ext, details["files"]); // run as they are (a page's CSP can forbid eval)
             else
                 script = resultWrapper(internal::injectionScript(ext, readFiles(ext, details["files"])));
-            runInTab(ext, tabId, script, std::move(call));
+            runInTab(ext, tabId, script, std::move(call), !mainWorld ? ScriptWorld::Extension : details["func"].isString() ? ScriptWorld::MainFunc : ScriptWorld::MainFiles);
         } else {
             std::string css = details["css"].isString() ? details["css"].asString() : readFiles(ext, details["files"]);
             runInTab(ext, tabId, cssScript(ext.id, css, op == "scripting.removeCSS"), std::move(call));

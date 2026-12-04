@@ -75,6 +75,20 @@ function markdown(text) {
       html += '<pre><code>' + escapeHTML(code.join('\n')) + '</code></pre>';
       continue;
     }
+    // A table: a row of cells, then a |---|---| line under it.
+    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+      flushParagraph();
+      closeList();
+      const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => inline(cell.trim()));
+      html += '<div class="table"><table><thead><tr>' + cells(line).map((cell) => '<th>' + cell + '</th>').join('') + '</tr></thead><tbody>';
+      i += 1;
+      while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) {
+        i += 1;
+        html += '<tr>' + cells(lines[i]).map((cell) => '<td>' + cell + '</td>').join('') + '</tr>';
+      }
+      html += '</tbody></table></div>';
+      continue;
+    }
     const heading = line.match(/^\s*#{1,6}\s+(.*)$/);
     const bullet = line.match(/^\s*[-*•]\s+(.*)$/);
     const numbered = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
@@ -581,6 +595,14 @@ $('stop').addEventListener('click', () => {
 });
 $('newChat').addEventListener('click', newChat);
 $('close').addEventListener('click', () => ask('close'));
+
+// Drag the left edge to resize; Prism follows the mouse once it's pressed.
+$('resizer').addEventListener('mousedown', (event) => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  ask('resize'); // a second press soon after goes back to the default width
+
+});
 $('model').addEventListener('click', () => ask('settings'));
 $('chooseModel').addEventListener('click', () => ask('settings'));
 $('summarize').addEventListener('click', () => ask('summarize'));

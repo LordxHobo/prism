@@ -24,6 +24,8 @@
   const win = window;
   const doc = document;
   const native = config.isolated ? win.__prismNative : null;
+  // PrismBundle: runs "world": "MAIN" content scripts in the page's world.
+  const runInPage = config.isolated ? win.__prismRunInPage : null;
   const handlers = win.webkit && win.webkit.messageHandlers;
   const handler = !config.isolated && handlers && handlers.prismExtension;
   if (!native && !handler) return;
@@ -518,6 +520,17 @@
     if (!entryMatches(entry)) continue;
     // Styles go in straight away (like Chrome), scripts at their run_at time.
     if (entry.css) addStyle(entry.css);
+    if (typeof entry.main === 'string') {
+      if (typeof runInPage !== 'function') continue;
+      whenReady(entry.runAt, () => {
+        try {
+          runInPage(entry.main, config.base + 'content-script-' + i + '.js');
+        } catch (error) {
+          consoleError('[' + config.name + '] content script error (page world):', error);
+        }
+      });
+      continue;
+    }
     const script = scripts[i];
     if (typeof script !== 'function') continue;
     // In its own world the extension's scripts also see chrome/browser as

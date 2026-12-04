@@ -401,8 +401,7 @@ bool loadExtension(const fs::path& dir, Extension& ext, std::string& error)
         std::string runAt = entry["run_at"].asString();
         if (runAt == "document_start" || runAt == "document_end" || runAt == "document_idle")
             script.runAt = runAt;
-        if (entry["world"].asString() == "MAIN")
-            script.runAt = script.runAt; // runs in the page world anyway
+        script.mainWorld = entry["world"].asString() == "MAIN";
         if (script.matches.empty() || (script.js.empty() && script.css.empty()))
             continue;
         for (auto& match : script.matches)
@@ -794,11 +793,20 @@ std::string buildUserScript(const Extension& ext, bool isolated)
             + ",\"excludeGlobs\":" + stringArrayJSON(entry.excludeGlobs)
             + ",\"allFrames\":" + (entry.allFrames ? "true" : "false")
             + ",\"runAt\":" + json::quote(entry.runAt)
-            + ",\"css\":" + json::quote(joinFiles(ext.dir, entry.css, "\n")) + "}";
+            + ",\"css\":" + json::quote(joinFiles(ext.dir, entry.css, "\n"));
+        // "world": "MAIN" scripts share the page's world (Chrome 111+): they
+        // see the page's own variables and events, like YouTube's
+        // "yt-action" events with their details. From the extension's
+        // world PrismBundle runs them there as they are (no chrome API,
+        // like in Chrome), at their run_at time.
+        bool inPage = entry.mainWorld && isolated && !entry.js.empty();
+        if (inPage)
+            config += ",\"main\":" + json::quote(joinFiles(ext.dir, entry.js, "\n;\n"));
+        config += "}";
         // The extension's own code, wrapped so it runs only on matching pages.
         // (Install checks that each script is a complete, valid program, so
         // it can't break out of this wrapper.)
-        if (entry.js.empty())
+        if (entry.js.empty() || inPage)
             scripts += i ? ",\nnull" : "null";
         else
             scripts += std::string(i ? ",\n" : "") + "function (chrome, browser) {\n" + joinFiles(ext.dir, entry.js, "\n;\n") + "\n}";

@@ -65,6 +65,7 @@ struct ContentScript {
     std::vector<std::string> matches, excludeMatches, includeGlobs, excludeGlobs, js, css;
     std::string runAt { "document_idle" };
     bool allFrames { false };
+    bool mainWorld { false }; // "world": "MAIN": runs in the page's own JavaScript world
 };
 
 struct Ruleset {

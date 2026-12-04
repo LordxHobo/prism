@@ -77,7 +77,22 @@ constexpr int kCompactSubTabsCSSHeight = 28;
 constexpr int kSidebarCSSWidth = 240;
 constexpr int kCollapsedSidebarCSSWidth = 48;
 // The assistant panel on the right.
-constexpr int kAssistantCSSWidth = 380;
+constexpr int kAssistantCSSWidth = 380; // until the person drags its edge
+constexpr int kAssistantMinCSSWidth = 280;
+constexpr int kAssistantMaxCSSWidth = 900;
+
+// The assistant panel's width in CSS pixels, shared by all windows and kept
+// in the settings.
+int g_assistantCSSWidth = 0;
+
+int assistantCSSWidth()
+{
+    if (!g_assistantCSSWidth) {
+        int saved = _wtoi(util::readSetting(L"AssistantWidth", L"").c_str());
+        g_assistantCSSWidth = saved ? std::clamp(saved, kAssistantMinCSSWidth, kAssistantMaxCSSWidth) : kAssistantCSSWidth;
+    }
+    return g_assistantCSSWidth;
+}
 // Chrome's tab group colors.
 const wchar_t* const kGroupColors[] = { L"#8ab4f8", L"#f28b82", L"#fdd663", L"#81c995", L"#ff8bcb", L"#c58af9", L"#78d9ec", L"#fcad70", L"#9aa0a6" };
 const wchar_t* const kGroupColorNames[] = { L"Blue", L"Red", L"Yellow", L"Green", L"Pink", L"Purple", L"Cyan", L"Orange", L"Grey" };
@@ -719,7 +734,7 @@ LRESULT BrowserWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
             GetCursorPos(&point);
             ScreenToClient(m_hwnd, &point);
             if (int divider = m_splitDrag ? m_splitDrag : splitDividerAt(point)) {
-                SetCursor(LoadCursorW(nullptr, divider == 1 ? IDC_SIZEWE : IDC_SIZENS));
+                SetCursor(LoadCursorW(nullptr, divider == 2 ? IDC_SIZENS : IDC_SIZEWE));
                 return TRUE;
             }
         }
@@ -744,6 +759,20 @@ LRESULT BrowserWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         break;
     }
     case WM_MOUSEMOVE:
+        if (m_splitDrag == 3) {
+            // Dragging the assistant panel's left edge (it asked for this
+            // with "resize" when the edge was pressed).
+            SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+            RECT client;
+            GetClientRect(m_hwnd, &client);
+            double scale = std::max(0.5, scaleFactor());
+            int css = static_cast<int>(std::lround((client.right - GET_X_LPARAM(lParam)) / scale));
+            int fit = static_cast<int>((client.right - sidebarWidth()) / 2 / scale); // layout() gives it at most half
+            g_assistantCSSWidth = std::clamp(css, kAssistantMinCSSWidth, std::max(kAssistantMinCSSWidth, std::min(kAssistantMaxCSSWidth, fit)));
+            for (auto* window : s_windows)
+                window->layout();
+            return 0;
+        }
         if (m_splitDrag) {
             RECT content = contentRect();
             POINT point = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
@@ -758,6 +787,8 @@ LRESULT BrowserWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
     case WM_LBUTTONUP:
     case WM_CAPTURECHANGED:
         if (m_splitDrag) {
+            if (m_splitDrag == 3)
+                util::writeSetting(L"AssistantWidth", std::to_wstring(g_assistantCSSWidth));
             m_splitDrag = 0;
             if (message == WM_LBUTTONUP)
                 ReleaseCapture();
@@ -1386,7 +1417,7 @@ int BrowserWindow::assistantWidth() const
 {
     if (!m_assistantHwnd)
         return 0;
-    return static_cast<int>(std::lround(kAssistantCSSWidth * scaleFactor()));
+    return static_cast<int>(std::lround(assistantCSSWidth() * scaleFactor()));
 }
 
 void BrowserWindow::openAssistant()
@@ -1583,6 +1614,25 @@ std::string BrowserWindow::handleAssistantCommand(const std::wstring& command, c
         sendToAssistant(assistantStateJSON());
         for (auto& message : queue)
             sendToAssistant(message);
+        return "true";
+    }
+    if (command == L"resize") {
+        // The panel's left edge was pressed: follow the mouse from here (the
+        // panel's own page stops getting moves once it leaves the panel).
+        static ULONGLONG lastPress = 0;
+        ULONGLONG now = GetTickCount64();
+        bool doubleClick = now - lastPress < GetDoubleClickTime();
+        lastPress = doubleClick ? 0 : now;
+        if (doubleClick) {
+            g_assistantCSSWidth = kAssistantCSSWidth;
+            util::writeSetting(L"AssistantWidth", L"");
+            for (auto* window : s_windows)
+                window->layout();
+        } else if (GetKeyState(VK_LBUTTON) < 0) {
+            m_splitDrag = 3;
+            SetCapture(m_hwnd);
+            SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+        }
         return "true";
     }
     if (command == L"close") {
